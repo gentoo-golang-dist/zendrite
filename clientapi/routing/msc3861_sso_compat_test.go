@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -427,10 +426,11 @@ func TestMSC3861SSOCompat_RedirectUsesConfiguredEndpoints(t *testing.T) {
 	}
 	// A device ID must be allocated and requested via the stable device scope,
 	// alongside offline_access so the provider issues a refresh token, and
-	// email/profile so the homeserver can derive a friendly localpart. This
-	// provider advertises no scopes_supported, so profile is still requested.
+	// email/profile so the homeserver can derive a friendly localpart. These
+	// endpoints are configured rather than discovered, so nothing says the
+	// provider lacks the optional scopes and both are requested.
 	scope := q.Get("scope")
-	if !strings.HasPrefix(scope, "openid offline_access email profile urn:matrix:client:api:* urn:matrix:client:device:") {
+	if !strings.HasPrefix(scope, "openid email offline_access profile urn:matrix:client:api:* urn:matrix:client:device:") {
 		t.Errorf("expected scope to request offline_access, email, profile and a device ID, got %q", scope)
 	}
 	if strings.HasSuffix(scope, "urn:matrix:client:device:") {
@@ -536,29 +536,37 @@ func TestMSC3861SSOCompat_RedirectDiscoversEndpoints(t *testing.T) {
 }
 
 // MAS rejects the whole authorization grant over a scope its policy does not
-// know, and it does not know "profile", so the redirect must only request it
-// from providers that advertise it or advertise no scopes at all.
-func TestMSC3861SSOCompat_RedirectProfileScopeFollowsDiscovery(t *testing.T) {
+// know, and it knows neither "offline_access" nor "profile", so the redirect
+// must only request those from providers that advertise them or advertise no
+// scopes at all.
+func TestMSC3861SSOCompat_RedirectOptionalScopesFollowDiscovery(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name            string
 		scopesSupported []string
-		wantProfile     bool
+		want            string
 	}{
 		{
-			name:            "MAS does not advertise profile",
-			scopesSupported: []string{"openid", "offline_access", "urn:matrix:client:api:*"},
-			wantProfile:     false,
+			// What matrix-auth.codefloe.com/.well-known/openid-configuration
+			// advertises on MAS 1.30.
+			name:            "MAS advertises neither",
+			scopesSupported: []string{"openid", "email"},
+			want:            "openid email urn:matrix:client:api:*",
 		},
 		{
-			name:            "provider advertises profile",
+			name:            "provider advertises offline_access only",
+			scopesSupported: []string{"openid", "email", "offline_access"},
+			want:            "openid email offline_access urn:matrix:client:api:*",
+		},
+		{
+			name:            "provider advertises both",
 			scopesSupported: []string{"openid", "email", "profile", "offline_access"},
-			wantProfile:     true,
+			want:            "openid email offline_access profile urn:matrix:client:api:*",
 		},
 		{
-			name:        "provider advertises no scopes",
-			wantProfile: true,
+			name: "provider advertises no scopes",
+			want: "openid email offline_access profile urn:matrix:client:api:*",
 		},
 	}
 
@@ -605,14 +613,13 @@ func TestMSC3861SSOCompat_RedirectProfileScopeFollowsDiscovery(t *testing.T) {
 				t.Fatalf("failed to parse Location: %v", err)
 			}
 
-			scopes := strings.Fields(u.Query().Get("scope"))
-			if got := slices.Contains(scopes, "profile"); got != tt.wantProfile {
-				t.Errorf("expected profile requested = %v, got scope %q", tt.wantProfile, u.Query().Get("scope"))
+			scope := u.Query().Get("scope")
+			got, device, found := strings.Cut(scope, " urn:matrix:client:device:")
+			if !found || device == "" {
+				t.Fatalf("expected a device scope last, got %q", scope)
 			}
-			for _, want := range []string{"openid", "offline_access", "email", "urn:matrix:client:api:*"} {
-				if !slices.Contains(scopes, want) {
-					t.Errorf("expected scope %q in %q", want, u.Query().Get("scope"))
-				}
+			if got != tt.want {
+				t.Errorf("expected scope %q before the device scope, got %q", tt.want, got)
 			}
 		})
 	}

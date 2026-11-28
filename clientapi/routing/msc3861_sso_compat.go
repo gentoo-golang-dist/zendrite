@@ -591,20 +591,26 @@ func (h *ssoCompatHandler) serveCallback(req *http.Request) util.JSONResponse {
 type oidcProviderEndpoints struct {
 	authorizationEndpoint string
 	tokenEndpoint         string
-	// omitProfileScope is set when the provider's discovery document lists
-	// scopes_supported without "profile". MAS is one such provider, and its
-	// default policy rejects the whole grant over a scope it does not know,
-	// so requesting "profile" there leaves the user on a consent error page.
-	omitProfileScope bool
+	// scopesSupported is the provider's discovery scopes_supported, or nil
+	// when it does not publish one or discovery was skipped.
+	scopesSupported []string
 }
 
+// optionalSSOScopes are requested only from a provider that advertises them
+// or advertises no scopes at all. MAS advertises neither, and its default
+// policy rejects the whole grant over a scope it does not know, which leaves
+// the user on a "denied due to policy" consent page. Other providers need
+// offline_access to issue a refresh token, and profile to return
+// preferred_username from userinfo.
+var optionalSSOScopes = []string{"offline_access", "profile"}
+
 // scope returns the scope the SSO compat authorization request asks for.
-// "profile" is kept for providers that support it or do not say, because
-// their userinfo endpoint only returns preferred_username under it.
 func (e *oidcProviderEndpoints) scope(deviceID string) string {
-	scopes := []string{"openid", "offline_access", "email"}
-	if !e.omitProfileScope {
-		scopes = append(scopes, "profile")
+	scopes := []string{"openid", "email"}
+	for _, optional := range optionalSSOScopes {
+		if len(e.scopesSupported) == 0 || slices.Contains(e.scopesSupported, optional) {
+			scopes = append(scopes, optional)
+		}
 	}
 	scopes = append(scopes, "urn:matrix:client:api:*", "urn:matrix:client:device:"+deviceID)
 	return strings.Join(scopes, " ")
@@ -713,7 +719,7 @@ func (h *ssoCompatHandler) fetchOIDCEndpoints(ctx context.Context) (*oidcProvide
 	return &oidcProviderEndpoints{
 		authorizationEndpoint: authz,
 		tokenEndpoint:         token,
-		omitProfileScope:      len(doc.ScopesSupported) > 0 && !slices.Contains(doc.ScopesSupported, "profile"),
+		scopesSupported:       doc.ScopesSupported,
 	}, nil
 }
 
