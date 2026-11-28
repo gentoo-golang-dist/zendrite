@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"codefloe.com/pat-s/gomatrixserverlib"
+	"codefloe.com/pat-s/gomatrixserverlib/fclient"
 	"codefloe.com/pat-s/gomatrixserverlib/spec"
 	"github.com/stretchr/testify/require"
 
@@ -132,5 +133,69 @@ func TestRoomHierarchyAccessRules(t *testing.T) {
 		require.NotContains(t, rooms, inSubspace.ID, "beyond the requested depth")
 		require.NotContains(t, rooms, allowsLobby.ID, "the remote server is in no allowed room")
 		require.Contains(t, inaccessible, inviteOnly.ID)
+	})
+}
+
+// remoteChildFederationAPI reports that no remote server is in any room and
+// answers /hierarchy for one remote room.
+type remoteChildFederationAPI struct {
+	noJoinedHostsFederationAPI
+	room fclient.RoomHierarchyRoom
+}
+
+func (f remoteChildFederationAPI) RoomHierarchies(
+	_ context.Context, _, _ spec.ServerName, roomID string, _ bool,
+) (fclient.RoomHierarchyResponse, error) {
+	if roomID != f.room.RoomID {
+		return fclient.RoomHierarchyResponse{}, &fsAPI.FederationClientError{Code: 404}
+	}
+	return fclient.RoomHierarchyResponse{Room: f.room}, nil
+}
+
+// A remote server only checks that this server may see a room, so a
+// restricted remote room in a public space reaches only the users who are
+// in a room that the remote room allows.
+func TestRoomHierarchyRemoteChildAccess(t *testing.T) {
+	ctx := context.Background()
+	alice := test.NewUser(t)
+	bob := test.NewUser(t)
+
+	test.WithAllDatabases(t, func(t *testing.T, dbType test.DBType) {
+		cfg, processCtx, closeDB := testrig.CreateConfig(t, dbType)
+		defer closeDB()
+		cm := sqlutil.NewConnectionManager(processCtx, cfg.Global.DatabaseOptions)
+		caches := caching.NewRistrettoCache(128*1024*1024, time.Hour, caching.DisableMetrics)
+		natsInstance := jetstream.NATSInstance{}
+		rsAPI := roomserver.NewInternalAPI(processCtx, cfg, cm, &natsInstance, caches, caching.DisableMetrics)
+
+		// alice is in the public space, bob is not.
+		space := test.NewRoom(t, alice, test.RoomType(spec.MSpace), test.RoomPreset(test.PresetPublicChat))
+		remoteID := "!restricted:remote.example"
+		space.CreateAndInsert(t, alice, spec.MSpaceChild, map[string]any{
+			"via": []string{"remote.example"},
+		}, test.WithStateKey(remoteID))
+		rsAPI.SetFederationAPI(remoteChildFederationAPI{room: fclient.RoomHierarchyRoom{
+			PublicRoom:     fclient.PublicRoom{RoomID: remoteID, JoinRule: spec.Restricted},
+			ChildrenState:  []fclient.RoomHierarchyStrippedEvent{},
+			AllowedRoomIDs: []string{space.ID},
+		}}, nil)
+		require.NoError(t, api.SendEvents(ctx, rsAPI, api.KindNew, space.Events(), "test", "test", "test", nil, false))
+
+		walk := func(user *test.User) []string {
+			t.Helper()
+			rootID, err := spec.NewRoomID(space.ID)
+			require.NoError(t, err)
+			caller := types.NewDeviceNotServerName(userapi.Device{UserID: user.ID})
+			rooms, _, _, err := rsAPI.QueryNextRoomHierarchyPage(ctx, api.NewRoomHierarchyWalker(caller, *rootID, false, -1, nil), -1)
+			require.NoError(t, err)
+			ids := []string{}
+			for _, r := range rooms {
+				ids = append(ids, r.RoomID)
+			}
+			return ids
+		}
+
+		require.ElementsMatch(t, []string{space.ID, remoteID}, walk(alice), "alice is in the allowed space")
+		require.ElementsMatch(t, []string{space.ID}, walk(bob), "bob is in no allowed room")
 	})
 }

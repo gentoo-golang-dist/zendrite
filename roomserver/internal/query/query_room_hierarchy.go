@@ -116,6 +116,12 @@ func (querier *Queryer) QueryNextRoomHierarchyPage(ctx context.Context, walker r
 				// caches that other walks read.
 				fedRes = federatedRoomInfo(ctx, querier, walker.Caller, walker.SuggestedOnly, queuedRoom.RoomID, queuedRoom.ParentRoomID, queuedRoom.Vias, !walker.RootRemote)
 			}
+			// The remote server only checked that this server may see the
+			// room, so the user's access is checked here.
+			if fedRes != nil && !remoteRoomVisibleToCaller(ctx, querier, walker.Caller, fedRes.Room) {
+				inaccessible = append(inaccessible, queuedRoom.RoomID.String())
+				continue
+			}
 			if fedRes != nil {
 				discoveredChildEvents = fedRes.Room.ChildrenState
 				discoveredRooms = append(discoveredRooms, fedRes.Room)
@@ -257,6 +263,21 @@ func remoteRootAccessible(ctx context.Context, querier *Queryer, walker roomserv
 		return nil
 	}
 	return res
+}
+
+// remoteRoomVisibleToCaller reports whether the user behind a client request
+// may see a room that a remote server returned. Other callers never receive
+// remote rooms, so they pass.
+func remoteRoomVisibleToCaller(ctx context.Context, querier *Queryer, caller types.DeviceOrServerName, room fclient.RoomHierarchyRoom) bool {
+	device := caller.Device()
+	if device == nil {
+		return true
+	}
+	userID, err := spec.NewUserID(device.UserID, true)
+	if err != nil {
+		return false
+	}
+	return userMaySeeRoom(room, userMembership(ctx, querier, *userID))
 }
 
 // userMaySeeRoom reports whether a user may see the summary of a room, here
