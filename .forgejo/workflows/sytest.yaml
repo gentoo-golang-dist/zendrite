@@ -33,7 +33,7 @@ jobs:
           - postgres
     env:
       # Sytest commit; Renovate keeps it on the tip of develop (renovate.json).
-      SYTEST_REF: 2ba2e5f665eb0917e741125a5ef66b0fe928b4f8
+      SYTEST_REF: 415cc4f14a62fc9fbac15dff5655a694c64f425b
     steps:
       - name: Install runner dependencies
         run: apk add --no-cache bash git nodejs docker-cli-buildx
