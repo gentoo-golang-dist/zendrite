@@ -407,8 +407,10 @@ func configureStream(process *process.ProcessContext, cfg *config.JetStream, js 
 			}
 			unchanged := info
 			info, err = js.UpdateStream(&current, natsclient.Context(process.Context()))
-			if raiseConsumers && IsConsumerLimitError(err) {
-				logConsumerLimitFallback(desired.Name)
+			if raiseConsumers && (IsConsumerLimitError(err) || isImmutableMaxConsumersError(err)) {
+				if IsConsumerLimitError(err) {
+					logConsumerLimitFallback(desired.Name)
+				}
 				current.MaxConsumers = previousMaxConsumers
 				info, err = unchanged, nil
 				if unchanged.Config.Storage != current.Storage || unchanged.Config.Retention != current.Retention || unchanged.Config.MaxAge != current.MaxAge || !slices.Equal(unchanged.Config.Subjects, current.Subjects) || unchanged.Config.Replicas != current.Replicas {
@@ -447,6 +449,20 @@ func IsConsumerLimitError(err error) bool {
 // jsErrCodeMaximumConsumersLimit is JSMaximumConsumersLimitErr, which the
 // client library has no constant for.
 const jsErrCodeMaximumConsumersLimit natsclient.ErrorCode = 10026
+
+// isImmutableMaxConsumersError reports whether err is a NATS server older
+// than 2.14 refusing to change an existing stream's consumer limit. Those
+// servers do not apply their default consumer limit to a stream without one,
+// so the stream can keep its unlimited setting there.
+func isImmutableMaxConsumersError(err error) bool {
+	var apiErr *natsclient.APIError
+	return errors.As(err, &apiErr) && apiErr.ErrorCode == jsErrCodeStreamInvalidConfig &&
+		strings.Contains(apiErr.Description, "can not change MaxConsumers")
+}
+
+// jsErrCodeStreamInvalidConfig is JSStreamInvalidConfigF, which the client
+// library has no constant for.
+const jsErrCodeStreamInvalidConfig natsclient.ErrorCode = 10052
 
 func logConsumerLimitFallback(stream string) {
 	logrus.WithField("stream", stream).Warn("The NATS account limits consumers per stream, so the stream keeps the account's limit; " +

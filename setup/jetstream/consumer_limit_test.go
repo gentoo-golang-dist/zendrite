@@ -141,6 +141,49 @@ func TestStreamsFallBackToAccountConsumerLimit(t *testing.T) {
 	}
 }
 
+// immutableConsumerLimitStreams refuses to change an existing stream's
+// consumer limit, as a NATS server older than 2.14 does.
+type immutableConsumerLimitStreams struct {
+	streamConfigRecorder
+}
+
+func (i *immutableConsumerLimitStreams) UpdateStream(cfg *nats.StreamConfig, opts ...nats.JSOpt) (*nats.StreamInfo, error) {
+	if cfg.MaxConsumers != i.configs[cfg.Name].MaxConsumers {
+		return nil, &nats.APIError{Code: 500, ErrorCode: jsErrCodeStreamInvalidConfig, Description: "stream configuration update can not change MaxConsumers"}
+	}
+	return i.streamConfigRecorder.UpdateStream(cfg, opts...)
+}
+
+// TestStreamsKeepConsumerLimitOnOlderServers covers a NATS server older than
+// 2.14, which refuses the raised limit on a stream created without one.
+func TestStreamsKeepConsumerLimitOnOlderServers(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		replicas int
+	}{
+		{name: "limit only"},
+		{name: "with another update", replicas: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.JetStream{TopicPrefix: "older_", Replicas: tc.replicas}
+			js := &immutableConsumerLimitStreams{streamConfigRecorder{configs: make(map[string]nats.StreamConfig)}}
+			name := cfg.Prefixed(InputRoomEvent)
+			existing := *streams[0]
+			existing.Name = name
+			existing.Subjects = []string{name, name + ".>"}
+			existing.Replicas = 1
+			existing.MaxConsumers = -1
+			js.configs[name] = existing
+			p := process.NewProcessContextWithParent(t.Context())
+			require.NoError(t, configureStreams(p, cfg, js))
+			require.Equal(t, -1, js.configs[name].MaxConsumers)
+			if tc.replicas > 0 {
+				require.Equal(t, tc.replicas, js.configs[name].Replicas)
+			}
+		})
+	}
+}
+
 func TestIsConsumerLimitError(t *testing.T) {
 	s := storageTestServer(t, "standalone", nil)
 	js := storageTestClient(t, s)
