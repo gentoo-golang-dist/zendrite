@@ -34,7 +34,7 @@ jobs:
           - postgres
     env:
       # Complement commit; Renovate keeps it on the tip of main (renovate.json).
-      COMPLEMENT_REF: 2858e44b4fcd4a13b8dfe8c15056515cc76db34a
+      COMPLEMENT_REF: 8905653a9a2cea0c3821448ea838e7615f07721d
       MODE: ${{ github.event_name == 'workflow_dispatch' && 'full' || 'pr' }}
     steps:
       - name: Install runner dependencies
