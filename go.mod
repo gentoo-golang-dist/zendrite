@@ -54,7 +54,7 @@ require (
 	k8s.io/client-go v0.37.3
 	k8s.io/klog/v2 v2.140.0
 	maunium.net/go/mautrix v0.33.0
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
