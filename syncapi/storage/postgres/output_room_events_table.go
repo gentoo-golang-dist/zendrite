@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"codefloe.com/pat-s/gomatrixserverlib"
 
@@ -74,6 +75,10 @@ CREATE INDEX IF NOT EXISTS syncapi_output_room_events_exclude_from_sync_idx ON s
 CREATE INDEX IF NOT EXISTS syncapi_output_room_events_add_state_ids_idx ON syncapi_output_room_events ((add_state_ids IS NOT NULL));
 CREATE INDEX IF NOT EXISTS syncapi_output_room_events_remove_state_ids_idx ON syncapi_output_room_events ((remove_state_ids IS NOT NULL));
 CREATE INDEX IF NOT EXISTS syncapi_output_room_events_recent_events_idx ON syncapi_output_room_events (room_id, exclude_from_sync, id, sender, type);
+-- Serves the bump_stamp lookup in selectMaxStreamPositionsForRoomsSQL; keep the
+-- type list in sync with BumpEventTypes.
+CREATE INDEX IF NOT EXISTS syncapi_output_room_events_bump_idx ON syncapi_output_room_events (room_id, id)
+	WHERE type IN ('m.room.create', 'm.room.message', 'm.room.encrypted', 'm.sticker', 'm.call.invite', 'm.poll.start', 'm.beacon_info');
 
 
 `
@@ -224,9 +229,14 @@ const selectSearchSQL = "SELECT id, event_id, headered_event_json FROM syncapi_o
 // This is used by sliding sync to sort rooms by activity (bump_stamp)
 // Per MSC4186/Synapse, only certain event types count as "bump" events:
 // m.room.create, m.room.message, m.room.encrypted, m.sticker, m.call.invite, m.poll.start, m.beacon_info.
-const selectMaxStreamPositionsForRoomsSQL = "" +
-	"SELECT room_id, MAX(id) AS max_stream_pos FROM syncapi_output_room_events " +
-	"WHERE room_id = ANY($1) AND type = ANY($2) GROUP BY room_id"
+// It reads one row per room from syncapi_output_room_events_bump_idx instead of
+// aggregating every bump event of every room. The type list is a literal so the
+// planner can match the partial index with a generic prepared-statement plan.
+var selectMaxStreamPositionsForRoomsSQL = "" +
+	"SELECT r.room_id, m.id FROM unnest($1::text[]) AS r(room_id) " +
+	"CROSS JOIN LATERAL (SELECT id FROM syncapi_output_room_events e " +
+	"WHERE e.room_id = r.room_id AND e.type IN (" + bumpEventTypesSQL + ") " +
+	"ORDER BY e.id DESC LIMIT 1) m"
 
 const selectTimestampForwardSQL = `SELECT event_id, id, headered_event_json, session_id, exclude_from_sync, transaction_id, history_visibility
 FROM syncapi_output_room_events
@@ -924,6 +934,9 @@ var BumpEventTypes = []string{
 	"m.beacon_info",
 }
 
+// bumpEventTypesSQL is BumpEventTypes as a quoted SQL list.
+var bumpEventTypesSQL = "'" + strings.Join(BumpEventTypes, "', '") + "'"
+
 // SelectMaxStreamPositionsForRooms returns the maximum stream position (latest "bump" event) for each room.
 // This is used by sliding sync to sort rooms by activity (bump_stamp).
 // Only events of certain types (messages, encrypted, stickers, etc.) count as "bump" events.
@@ -935,7 +948,7 @@ func (s *outputRoomEventsStatements) SelectMaxStreamPositionsForRooms(
 	}
 
 	stmt := sqlutil.TxStmt(txn, s.selectMaxStreamPositionsForRoomsStmt)
-	rows, err := stmt.QueryContext(ctx, roomIDs, BumpEventTypes)
+	rows, err := stmt.QueryContext(ctx, roomIDs)
 	if err != nil {
 		return nil, err
 	}

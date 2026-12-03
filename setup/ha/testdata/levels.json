@@ -257,5 +257,12 @@
     "upgrade_from": 1,
     "rollback_to": 1,
     "surface": "dcfd7ac4c98cbc7693c579531a341251e3a3f324a43c496163e713faf537c10c"
+  },
+  {
+    "protocol": 1,
+    "level": 38,
+    "upgrade_from": 1,
+    "rollback_to": 1,
+    "surface": "ac09b6128c712944cd601350c9af7d800c82b9b765f0e552d91a4b2abb2f6c67"
   }
 ]

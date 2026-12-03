@@ -89,8 +89,10 @@ var release = Contract{Protocol: 1, Level: releaseLevel, UpgradeFrom: 1, Rollbac
 // pending partial-state joins, so that eager syncs do not receive the room
 // twice (MSC3902), and level 37 records the plans of the state block
 // compaction, which an older build ignores: it reads and copies block lists
-// as before, and every snapshot holding a compacted block holds its base.
-const releaseLevel = 37
+// as before, and every snapshot holding a compacted block holds its base,
+// and level 38 adds a partial index for the sliding sync bump stamp lookup,
+// which an older build ignores.
+const releaseLevel = 38
 
 // contractOverride replaces the release contract in qualification builds,
 // which need a second build at another level to exercise rolling upgrades
