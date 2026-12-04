@@ -108,7 +108,7 @@ steps:
       - bash build/scripts/ha-qualification.sh TestQualification
 
   publish-evidence:
-    image: docker.io/library/alpine:3.24
+    image: docker.io/library/alpine:3.25
     depends_on: [crash, partition, dependency, lifecycle, broker]
     when:
       - event: [manual, cron]
