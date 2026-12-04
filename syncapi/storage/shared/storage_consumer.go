@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"codefloe.com/pat-s/gomatrixserverlib"
@@ -938,24 +939,17 @@ func (d *Database) DeleteOtherConnectionPositions(ctx context.Context, connectio
 // nothing once the context is done.
 func (d *Database) RecordConnectionReceipts(ctx context.Context, connectionKey, connectionPosition int64, delivery types.ReceiptDelivery) error {
 	return d.Writer.Do(d.DB, nil, func(txn *sql.Tx) error {
-		for _, roomID := range delivery.ForgetRooms {
-			if err := d.Receipts.DeleteConnectionReceiptsForRoom(ctx, txn, connectionKey, roomID); err != nil {
-				return fmt.Errorf("d.Receipts.DeleteConnectionReceiptsForRoom: %w", err)
-			}
+		if err := d.Receipts.DeleteConnectionReceiptsForRooms(ctx, txn, connectionKey, delivery.ForgetRooms); err != nil {
+			return fmt.Errorf("d.Receipts.DeleteConnectionReceiptsForRooms: %w", err)
 		}
+		// A room in scope is recorded as a receipt with an empty type.
+		rows := make([]types.OutputReceiptEvent, 0, len(delivery.InScope)+len(delivery.Receipts))
 		for _, roomID := range delivery.InScope {
-			if err := d.Receipts.UpsertConnectionReceipt(ctx, txn, connectionKey, connectionPosition, roomID, "", "", "", "", 0); err != nil {
-				return fmt.Errorf("d.Receipts.UpsertConnectionReceipt: %w", err)
-			}
+			rows = append(rows, types.OutputReceiptEvent{RoomID: roomID})
 		}
-		for _, receipt := range delivery.Receipts {
-			if err := d.Receipts.UpsertConnectionReceipt(
-				ctx, txn, connectionKey, connectionPosition,
-				receipt.RoomID, receipt.Type, receipt.UserID,
-				receipt.EventID, receipt.ThreadID, receipt.Timestamp,
-			); err != nil {
-				return fmt.Errorf("d.Receipts.UpsertConnectionReceipt: %w", err)
-			}
+		rows = append(rows, delivery.Receipts...)
+		if err := d.Receipts.UpsertConnectionReceipts(ctx, txn, connectionKey, connectionPosition, rows); err != nil {
+			return fmt.Errorf("d.Receipts.UpsertConnectionReceipts: %w", err)
 		}
 		// Checked last so that a cancellation during the upserts commits nothing.
 		return ctx.Err()
@@ -978,27 +972,60 @@ func (d *Database) UpdateConnectionStream(ctx context.Context, connectionPositio
 
 func (d *Database) GetOrCreateRequiredStateID(ctx context.Context, connectionKey int64, requiredStateJSON string) (requiredStateID int64, err error) {
 	err = d.Writer.Do(d.DB, nil, func(txn *sql.Tx) error {
-		// Try to find existing required_state by content (deduplication)
-		existingID, exists, selectErr := d.SlidingSync.SelectRequiredStateByContent(ctx, txn, connectionKey, requiredStateJSON)
-		if selectErr != nil {
-			return selectErr
-		}
-		if exists {
-			requiredStateID = existingID
-			return nil
-		}
-
-		// Doesn't exist, create it
-		var insertErr error
-		requiredStateID, insertErr = d.SlidingSync.InsertRequiredState(ctx, txn, connectionKey, requiredStateJSON)
-		return insertErr
+		var getErr error
+		requiredStateID, getErr = d.getOrCreateRequiredStateID(ctx, txn, connectionKey, requiredStateJSON)
+		return getErr
 	})
 	return requiredStateID, err
+}
+
+// getOrCreateRequiredStateID returns the ID of the required_state JSON on the
+// connection, storing it first if it is not already.
+func (d *Database) getOrCreateRequiredStateID(ctx context.Context, txn *sql.Tx, connectionKey int64, requiredStateJSON string) (int64, error) {
+	// Try to find existing required_state by content (deduplication)
+	existingID, exists, err := d.SlidingSync.SelectRequiredStateByContent(ctx, txn, connectionKey, requiredStateJSON)
+	if err != nil || exists {
+		return existingID, err
+	}
+	// Doesn't exist, create it
+	return d.SlidingSync.InsertRequiredState(ctx, txn, connectionKey, requiredStateJSON)
 }
 
 func (d *Database) UpdateRoomConfig(ctx context.Context, connectionPosition int64, roomID string, timelineLimit int, requiredStateID int64) error {
 	return d.Writer.Do(d.DB, nil, func(txn *sql.Tx) error {
 		return d.SlidingSync.UpsertRoomConfig(ctx, txn, connectionPosition, roomID, timelineLimit, requiredStateID)
+	})
+}
+
+func (d *Database) UpdateConnectionRoomState(ctx context.Context, connectionKey, connectionPosition int64, update types.SlidingSyncRoomStateUpdate) error {
+	if update.Empty() {
+		return nil
+	}
+	return d.Writer.Do(d.DB, nil, func(txn *sql.Tx) error {
+		configs := slices.Clone(update.RoomConfigs)
+		requiredStateIDs := make(map[string]int64)
+		for i := range configs {
+			if configs[i].RequiredStateID != 0 {
+				continue
+			}
+			id, ok := requiredStateIDs[configs[i].RequiredState]
+			if !ok {
+				var err error
+				if id, err = d.getOrCreateRequiredStateID(ctx, txn, connectionKey, configs[i].RequiredState); err != nil {
+					return fmt.Errorf("getOrCreateRequiredStateID: %w", err)
+				}
+				requiredStateIDs[configs[i].RequiredState] = id
+			}
+			configs[i].RequiredStateID = id
+		}
+		if err := d.SlidingSync.UpsertConnectionStreams(ctx, txn, connectionPosition, update.Streams); err != nil {
+			return fmt.Errorf("d.SlidingSync.UpsertConnectionStreams: %w", err)
+		}
+		if err := d.SlidingSync.UpsertRoomConfigs(ctx, txn, connectionPosition, configs); err != nil {
+			return fmt.Errorf("d.SlidingSync.UpsertRoomConfigs: %w", err)
+		}
+		// Checked last so that a cancellation during the upserts commits nothing.
+		return ctx.Err()
 	})
 }
 

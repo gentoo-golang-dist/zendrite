@@ -33,9 +33,9 @@ import (
 	userapi "codefloe.com/pat-s/zendrite/userapi/api"
 )
 
-// cancellingWriteDB counts the per-room writes a sliding sync response makes
-// to its new connection position and cancels the request on the cancelAt-th
-// one, which then fails the way a write on a canceled context does. Any write
+// cancellingWriteDB counts the writes a sliding sync response makes to its
+// new connection position and cancels the request on the cancelAt-th one,
+// which then fails the way a write on a canceled context does. Any write
 // attempted after that is counted in lateWrites. Other methods go to the
 // embedded database, which is nil for tests that must not reach it.
 type cancellingWriteDB struct {
@@ -49,7 +49,7 @@ type cancellingWriteDB struct {
 	failRoom string
 }
 
-func (db *cancellingWriteDB) write(ctx context.Context, roomID string, real func() error) error {
+func (db *cancellingWriteDB) UpdateConnectionRoomState(ctx context.Context, connectionKey, connectionPosition int64, update types.SlidingSyncRoomStateUpdate) error {
 	if ctx.Err() != nil {
 		db.lateWrites.Add(1)
 		return fmt.Errorf("write after cancellation: %w", ctx.Err())
@@ -60,32 +60,15 @@ func (db *cancellingWriteDB) write(ctx context.Context, roomID string, real func
 	}
 	// An empty failRoom fails nothing: "" is the room ID under which
 	// global account data is tracked.
-	if db.failRoom != "" && roomID == db.failRoom {
-		return errBrokenDatabase
+	for _, row := range update.Streams {
+		if db.failRoom != "" && row.RoomID == db.failRoom {
+			return errBrokenDatabase
+		}
 	}
-	if real == nil {
-		return nil
-	}
-	return real()
-}
-
-func (db *cancellingWriteDB) UpdateConnectionStream(ctx context.Context, connectionPosition int64, roomID, stream, roomStatus, lastToken string) error {
-	return db.write(ctx, roomID, db.realWrite(func(inner storage.Database) error {
-		return inner.UpdateConnectionStream(ctx, connectionPosition, roomID, stream, roomStatus, lastToken)
-	}))
-}
-
-func (db *cancellingWriteDB) UpdateRoomConfig(ctx context.Context, connectionPosition int64, roomID string, timelineLimit int, requiredStateID int64) error {
-	return db.write(ctx, roomID, db.realWrite(func(inner storage.Database) error {
-		return inner.UpdateRoomConfig(ctx, connectionPosition, roomID, timelineLimit, requiredStateID)
-	}))
-}
-
-func (db *cancellingWriteDB) realWrite(f func(storage.Database) error) func() error {
 	if db.Database == nil {
 		return nil
 	}
-	return func() error { return f(db.Database) }
+	return db.Database.UpdateConnectionRoomState(ctx, connectionKey, connectionPosition, update)
 }
 
 // persistedConnState is a connection state for a response being built at
@@ -119,69 +102,64 @@ func countLogs(hook *logrustest.Hook, substr string) int {
 	return n
 }
 
-// The copy-forward steps write one row per room the client was sent before.
-// Once the client has gone, each remaining write used to fail with "context
-// canceled" and be logged on its own, 80 at a time on production (#464).
-func TestCopyForwardStopsAtCancellation(t *testing.T) {
+// The copy-forward steps carry one row per stream per room the client was sent
+// before, 80 rooms' worth on production (#464), and the response writes them
+// in one transaction. Once the client has gone, nothing is written, and the
+// cancellation is not logged as a failure.
+func TestPersistRoomStateStopsAtCancellation(t *testing.T) {
 	const rooms = 80
-	steps := []struct {
-		name string
-		run  func(rp *RequestPool, ctx context.Context, state *V4ConnectionState) error
-	}{
-		{"events stream state", func(rp *RequestPool, ctx context.Context, state *V4ConnectionState) error {
-			_, err := rp.copyForwardStreamStates(ctx, state, nil)
-			return err
-		}},
-		{"room config", func(rp *RequestPool, ctx context.Context, state *V4ConnectionState) error {
-			return rp.copyForwardRoomConfigs(ctx, state, nil)
-		}},
-		{"account_data stream state", func(rp *RequestPool, ctx context.Context, state *V4ConnectionState) error {
-			return rp.copyForwardAccountDataState(ctx, state)
-		}},
+	queue := func(rp *RequestPool, state *V4ConnectionState) {
+		rp.copyForwardStreamStates(state, nil)
+		rp.copyForwardRoomConfigs(state, nil)
+		rp.copyForwardAccountDataState(state)
 	}
-	for _, step := range steps {
-		for _, tc := range []struct {
-			name       string
-			cancelAt   int
-			preCancel  bool
-			wantWrites int64
-		}{
-			{name: "already canceled", preCancel: true, wantWrites: 0},
-			{name: "canceled midway", cancelAt: rooms / 2, wantWrites: rooms / 2},
-		} {
-			t.Run(step.name+"/"+tc.name, func(t *testing.T) {
-				hook := logrustest.NewGlobal()
-				defer hook.Reset()
-
-				ctx, cancel := context.WithCancelCause(t.Context())
-				defer cancel(nil)
-				if tc.preCancel {
-					cancel(nil)
-				}
-				db := &cancellingWriteDB{cancel: cancel, cancelAt: tc.cancelAt}
-				rp := &RequestPool{db: db}
-
-				err := step.run(rp, ctx, persistedConnState(rooms))
-
-				require.ErrorIs(t, err, context.Canceled)
-				assert.Equal(t, tc.wantWrites, db.writes.Load())
-				assert.Zero(t, db.lateWrites.Load(), "no write may be attempted once the request is canceled")
-				assert.Zero(t, countLogs(hook, "Failed"), "cancellation must not be logged per room")
-			})
-		}
-
-		t.Run(step.name+"/genuine failure", func(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cancelAt   int
+		preCancel  bool
+		wantWrites int64
+	}{
+		{name: "already canceled", preCancel: true, wantWrites: 0},
+		{name: "canceled during the write", cancelAt: 1, wantWrites: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			hook := logrustest.NewGlobal()
 			defer hook.Reset()
 
-			db := &cancellingWriteDB{failRoom: "!room3:localhost"}
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			if tc.preCancel {
+				cancel(nil)
+			}
+			db := &cancellingWriteDB{cancel: cancel, cancelAt: tc.cancelAt}
 			rp := &RequestPool{db: db}
+			state := persistedConnState(rooms)
+			queue(rp, state)
+			require.Len(t, state.pendingRoomState.Streams, 2*rooms)
+			require.Len(t, state.pendingRoomState.RoomConfigs, rooms)
 
-			require.NoError(t, step.run(rp, t.Context(), persistedConnState(rooms)))
-			assert.EqualValues(t, rooms, db.writes.Load(), "a failed room must not stop the others")
-			assert.Equal(t, 1, countLogs(hook, "Failed"), "a genuine failure must stay visible")
+			err := rp.persistRoomState(ctx, state)
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, tc.wantWrites, db.writes.Load())
+			assert.Zero(t, db.lateWrites.Load(), "no write may be attempted once the request is canceled")
+			assert.Zero(t, countLogs(hook, "Failed"), "cancellation must not be logged")
 		})
 	}
+
+	t.Run("genuine failure", func(t *testing.T) {
+		hook := logrustest.NewGlobal()
+		defer hook.Reset()
+
+		db := &cancellingWriteDB{failRoom: "!room3:localhost"}
+		rp := &RequestPool{db: db}
+		state := persistedConnState(rooms)
+		queue(rp, state)
+
+		require.NoError(t, rp.persistRoomState(t.Context(), state))
+		assert.EqualValues(t, 1, db.writes.Load(), "the rows are written in one transaction")
+		assert.Equal(t, 1, countLogs(hook, "Failed"), "a genuine failure must stay visible, once")
+	})
 }
 
 // panicTransactionDB fails the test if a write transaction is opened.
@@ -244,22 +222,11 @@ func (noPartialStateRoomserver) GetPartialStateRoomIDs(context.Context) ([]strin
 // as if the canceled request had never happened (#464).
 func TestSlidingSyncRetryAfterCanceledPersistence(t *testing.T) {
 	const rooms = 20
-	// The response persists, in order, the events stream state, the room
-	// config and the account_data stream state of each room it carries over.
-	for _, tc := range []struct {
-		name     string
-		cancelAt int
-	}{
-		{name: "during events stream state", cancelAt: rooms / 2},
-		{name: "during room config", cancelAt: rooms + rooms/2},
-		{name: "during account_data stream state", cancelAt: 2*rooms + rooms/2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			test.WithAllDatabases(t, func(t *testing.T, dbType test.DBType) {
-				testSlidingSyncRetryAfterCanceledPersistence(t, dbType, rooms, tc.cancelAt)
-			})
-		})
-	}
+	// The response persists the events stream state, the room config and the
+	// account_data stream state of each room it carries over in one write.
+	test.WithAllDatabases(t, func(t *testing.T, dbType test.DBType) {
+		testSlidingSyncRetryAfterCanceledPersistence(t, dbType, rooms, 1)
+	})
 }
 
 func testSlidingSyncRetryAfterCanceledPersistence(t *testing.T, dbType test.DBType, rooms, cancelAt int) {
@@ -376,10 +343,11 @@ func testSlidingSyncRetryAfterCanceledPersistence(t *testing.T, dbType test.DBTy
 	}
 }
 
-// supersedingWriteDB runs, just before the supersedeAt-th per-room write of a
-// response, the cleanup a newer request on the same connection runs: deleting
-// every position but the one the client holds, including the one the response
-// is being written to. Writes attempted afterwards are counted in lateWrites.
+// supersedingWriteDB runs, just before the supersedeAt-th write of a
+// response to its connection position, the cleanup a newer request on the
+// same connection runs: deleting every position but the one the client holds,
+// including the one the response is being written to. Writes attempted
+// afterwards are counted in lateWrites.
 type supersedingWriteDB struct {
 	storage.Database
 
@@ -390,7 +358,7 @@ type supersedingWriteDB struct {
 	lateWrites    atomic.Int64
 }
 
-func (db *supersedingWriteDB) write(ctx context.Context, real func() error) error {
+func (db *supersedingWriteDB) UpdateConnectionRoomState(ctx context.Context, connectionKey, connectionPosition int64, update types.SlidingSyncRoomStateUpdate) error {
 	n := int(db.writes.Add(1))
 	if db.supersedeAt > 0 {
 		if n == db.supersedeAt {
@@ -401,19 +369,7 @@ func (db *supersedingWriteDB) write(ctx context.Context, real func() error) erro
 			db.lateWrites.Add(1)
 		}
 	}
-	return real()
-}
-
-func (db *supersedingWriteDB) UpdateConnectionStream(ctx context.Context, connectionPosition int64, roomID, stream, roomStatus, lastToken string) error {
-	return db.write(ctx, func() error {
-		return db.Database.UpdateConnectionStream(ctx, connectionPosition, roomID, stream, roomStatus, lastToken)
-	})
-}
-
-func (db *supersedingWriteDB) UpdateRoomConfig(ctx context.Context, connectionPosition int64, roomID string, timelineLimit int, requiredStateID int64) error {
-	return db.write(ctx, func() error {
-		return db.Database.UpdateRoomConfig(ctx, connectionPosition, roomID, timelineLimit, requiredStateID)
-	})
+	return db.Database.UpdateConnectionRoomState(ctx, connectionKey, connectionPosition, update)
 }
 
 // A client that gives up on a sliding sync request and sends the next one on
@@ -424,20 +380,9 @@ func (db *supersedingWriteDB) UpdateRoomConfig(ctx context.Context, connectionPo
 // the client holds, which stays usable.
 func TestSlidingSyncSupersededByNewerRequest(t *testing.T) {
 	const rooms = 20
-	for _, tc := range []struct {
-		name        string
-		supersedeAt int
-	}{
-		{name: "during events stream state", supersedeAt: rooms / 2},
-		{name: "during room config", supersedeAt: rooms + rooms/2},
-		{name: "during account_data stream state", supersedeAt: 2*rooms + rooms/2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			test.WithAllDatabases(t, func(t *testing.T, dbType test.DBType) {
-				testSlidingSyncSupersededByNewerRequest(t, dbType, rooms, tc.supersedeAt)
-			})
-		})
-	}
+	test.WithAllDatabases(t, func(t *testing.T, dbType test.DBType) {
+		testSlidingSyncSupersededByNewerRequest(t, dbType, rooms, 1)
+	})
 }
 
 func testSlidingSyncSupersededByNewerRequest(t *testing.T, dbType test.DBType, rooms, supersedeAt int) {

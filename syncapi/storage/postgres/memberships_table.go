@@ -67,6 +67,20 @@ const selectMembershipCountSQL = "" +
 const selectMembershipBeforeSQL = "" +
 	"SELECT membership, topological_pos FROM syncapi_memberships WHERE room_id = $1 and user_id = $2 AND topological_pos <= $3 ORDER BY topological_pos DESC LIMIT 1"
 
+// selectMembershipCountsAtSQL is selectMembershipCountSQL for many
+// rooms and memberships in one round trip.
+const selectMembershipCountsAtSQL = "" +
+	"SELECT room_id, membership, COUNT(*) FROM (" +
+	" SELECT DISTINCT ON (room_id, user_id) room_id, user_id, membership FROM syncapi_memberships WHERE room_id = ANY($1) AND stream_pos <= $2 ORDER BY room_id, user_id, stream_pos DESC" +
+	") t WHERE t.membership = ANY($3) GROUP BY room_id, membership"
+
+// selectMembershipsBeforeSQL is selectMembershipBeforeSQL for many rooms,
+// each at its own position, in one round trip.
+const selectMembershipsBeforeSQL = "" +
+	"SELECT r.room_id, m.membership, m.topological_pos FROM unnest($1::text[], $2::bigint[]) AS r(room_id, pos)" +
+	" CROSS JOIN LATERAL (SELECT membership, topological_pos FROM syncapi_memberships" +
+	" WHERE room_id = r.room_id AND user_id = $3 AND topological_pos <= r.pos ORDER BY topological_pos DESC LIMIT 1) m"
+
 const purgeMembershipsSQL = "" +
 	"DELETE FROM syncapi_memberships WHERE room_id = $1"
 
@@ -83,6 +97,8 @@ type membershipsStatements struct {
 	upsertMembershipsStmt       *sql.Stmt
 	selectMembershipCountStmt   *sql.Stmt
 	selectMembershipForUserStmt *sql.Stmt
+	selectMembershipCountsStmt  *sql.Stmt
+	selectMembershipsForUser    *sql.Stmt
 	purgeMembershipsStmt        *sql.Stmt
 	selectMembersStmt           *sql.Stmt
 }
@@ -98,6 +114,8 @@ func NewPostgresMembershipsTable(db *sql.DB) (tables.Memberships, error) {
 		{&s.upsertMembershipsStmt, upsertMembershipsSQL},
 		{&s.selectMembershipCountStmt, selectMembershipCountSQL},
 		{&s.selectMembershipForUserStmt, selectMembershipBeforeSQL},
+		{&s.selectMembershipCountsStmt, selectMembershipCountsAtSQL},
+		{&s.selectMembershipsForUser, selectMembershipsBeforeSQL},
 		{&s.purgeMembershipsStmt, purgeMembershipsSQL},
 		{&s.selectMembersStmt, selectMembersSQL},
 	}.Prepare(db)
@@ -177,6 +195,44 @@ func (s *membershipsStatements) SelectMembershipForUser(
 		return "", 0, err
 	}
 	return membership, topologyPos, nil
+}
+
+func (s *membershipsStatements) SelectMembershipCountsForRooms(
+	ctx context.Context, txn *sql.Tx, roomIDs, memberships []string, pos types.StreamPosition,
+) (map[string]map[string]int, error) {
+	result := make(map[string]map[string]int, len(roomIDs))
+	if len(roomIDs) == 0 {
+		return result, nil
+	}
+	rows, err := sqlutil.TxStmt(txn, s.selectMembershipCountsStmt).QueryContext(ctx, roomIDs, pos, memberships)
+	if err != nil {
+		return nil, err
+	}
+	defer internal.CloseAndLogIfError(ctx, rows, "SelectMembershipCountsForRooms: failed to close rows")
+	return scanMembershipCounts(rows, result)
+}
+
+func (s *membershipsStatements) SelectMembershipsForUser(
+	ctx context.Context, txn *sql.Tx, userID string, roomIDs []string, positions []int64,
+) (map[string]types.MembershipAt, error) {
+	result := make(map[string]types.MembershipAt, len(roomIDs))
+	if len(roomIDs) == 0 {
+		return result, nil
+	}
+	rows, err := sqlutil.TxStmt(txn, s.selectMembershipsForUser).QueryContext(ctx, roomIDs, positions, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer internal.CloseAndLogIfError(ctx, rows, "SelectMembershipsForUser: failed to close rows")
+	for rows.Next() {
+		var roomID string
+		var at types.MembershipAt
+		if err = rows.Scan(&roomID, &at.Membership, &at.TopologicalPos); err != nil {
+			return nil, err
+		}
+		result[roomID] = at
+	}
+	return result, rows.Err()
 }
 
 func (s *membershipsStatements) PurgeMemberships(

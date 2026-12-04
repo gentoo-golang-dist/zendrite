@@ -49,7 +49,8 @@ func TestCopyForwardAccountDataState(t *testing.T) {
 		state := connState()
 		state.AccountDataWritten = map[string]bool{fresh: true}
 
-		require.NoError(t, rp.copyForwardAccountDataState(context.Background(), state))
+		rp.copyForwardAccountDataState(state)
+		require.NoError(t, rp.persistRoomState(context.Background(), state))
 
 		require.Contains(t, db.writes, streamKey(carried, accountDataStream))
 		assert.Equal(t, token, db.writes[streamKey(carried, accountDataStream)].lastToken,
@@ -66,7 +67,9 @@ func TestCopyForwardAccountDataState(t *testing.T) {
 
 		// AccountDataWritten is nil: the account_data extension was disabled or
 		// errored on this request, so nothing was written for any room.
-		require.NoError(t, rp.copyForwardAccountDataState(context.Background(), connState()))
+		state := connState()
+		rp.copyForwardAccountDataState(state)
+		require.NoError(t, rp.persistRoomState(context.Background(), state))
 
 		assert.Contains(t, db.writes, streamKey(carried, accountDataStream))
 		assert.Contains(t, db.writes, streamKey(fresh, accountDataStream))
@@ -80,7 +83,8 @@ func TestCopyForwardAccountDataState(t *testing.T) {
 		state := connState()
 		state.ConnectionPosition = 0
 
-		require.NoError(t, rp.copyForwardAccountDataState(context.Background(), state))
+		rp.copyForwardAccountDataState(state)
+		require.NoError(t, rp.persistRoomState(context.Background(), state))
 
 		assert.Empty(t, db.writes, "there is no new position to write rows to")
 	})
@@ -91,12 +95,14 @@ func TestCopyForwardAccountDataState(t *testing.T) {
 		db := newMockStreamStateDB()
 		rp := &RequestPool{db: db}
 
-		require.NoError(t, rp.copyForwardAccountDataState(context.Background(), &V4ConnectionState{
+		state := &V4ConnectionState{
 			ConnectionPosition: accountDataTestPosition,
 			PreviousStreamStates: map[string]map[string]*types.SlidingSyncStreamState{
 				carried: {"events": {RoomStatus: "live", LastToken: token}},
 			},
-		}))
+		}
+		rp.copyForwardAccountDataState(state)
+		require.NoError(t, rp.persistRoomState(context.Background(), state))
 
 		assert.Empty(t, db.writes)
 	})
@@ -130,15 +136,17 @@ func TestProcessAccountDataExtension_RecordsDeliveredPositionNotRequestedTop(t *
 	fromPos := &types.StreamingToken{AccountDataPosition: 90}
 	toPos := types.StreamingToken{AccountDataPosition: 200}
 
+	connState := &V4ConnectionState{ConnectionKey: 1, ConnectionPosition: accountDataTestPosition}
 	_, _, err = rp.processAccountDataExtension(
 		context.Background(), snapshot,
-		&V4ConnectionState{ConnectionKey: 1, ConnectionPosition: accountDataTestPosition},
+		connState,
 		"@alice:localhost",
 		nil, nil,
 		fromPos, toPos,
 		map[string]types.SlidingList{}, map[string]bool{roomID: true},
 	)
 	require.NoError(t, err)
+	require.NoError(t, rp.persistRoomState(context.Background(), connState))
 
 	key := streamKey(roomID, accountDataStream)
 	require.Contains(t, db.writes, key)

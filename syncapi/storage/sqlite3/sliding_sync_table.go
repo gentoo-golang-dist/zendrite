@@ -13,6 +13,7 @@ import (
 	"codefloe.com/pat-s/zendrite/internal"
 	"codefloe.com/pat-s/zendrite/internal/sqlutil"
 	"codefloe.com/pat-s/zendrite/syncapi/storage/tables"
+	"codefloe.com/pat-s/zendrite/syncapi/types"
 )
 
 // SQL statements for connection management (SQLite3 uses INTEGER instead of BIGINT).
@@ -366,6 +367,19 @@ func (s *slidingSyncStatements) SelectRequiredStateByContent(
 
 // ===== Room Config Management =====.
 
+// UpsertRoomConfigs writes the rows one statement at a time: SQLite runs in
+// process, so a round trip costs next to nothing.
+func (s *slidingSyncStatements) UpsertRoomConfigs(
+	ctx context.Context, txn *sql.Tx, connectionPosition int64, rows []types.SlidingSyncRoomConfigUpdate,
+) error {
+	for _, r := range rows {
+		if err := s.UpsertRoomConfig(ctx, txn, connectionPosition, r.RoomID, r.TimelineLimit, r.RequiredStateID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *slidingSyncStatements) UpsertRoomConfig(
 	ctx context.Context, txn *sql.Tx, connectionPosition int64, roomID string, timelineLimit int, requiredStateID int64,
 ) error {
@@ -451,6 +465,19 @@ func (s *slidingSyncStatements) SelectRoomConfigsByPosition(
 }
 
 // ===== Stream Management =====.
+
+// UpsertConnectionStreams writes the rows one statement at a time, like
+// UpsertRoomConfigs.
+func (s *slidingSyncStatements) UpsertConnectionStreams(
+	ctx context.Context, txn *sql.Tx, connectionPosition int64, rows []types.SlidingSyncStreamUpdate,
+) error {
+	for _, r := range rows {
+		if err := s.UpsertConnectionStream(ctx, txn, connectionPosition, r.RoomID, r.Stream, r.RoomStatus, r.LastToken); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func (s *slidingSyncStatements) UpsertConnectionStream(
 	ctx context.Context, txn *sql.Tx, connectionPosition int64, roomID, stream, roomStatus, lastToken string,

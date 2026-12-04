@@ -9,6 +9,8 @@ package tables
 import (
 	"context"
 	"database/sql"
+
+	"codefloe.com/pat-s/zendrite/syncapi/types"
 )
 
 // SlidingSyncConnection represents a sliding sync connection.
@@ -114,6 +116,11 @@ type SlidingSync interface {
 	// UpsertRoomConfig stores the room config used at a specific position
 	UpsertRoomConfig(ctx context.Context, txn *sql.Tx, connectionPosition int64, roomID string, timelineLimit int, requiredStateID int64) error
 
+	// UpsertRoomConfigs is UpsertRoomConfig for many rooms, in as few
+	// statements as the backend allows. Every row must carry its
+	// RequiredStateID. When two rows share a room, the later one wins.
+	UpsertRoomConfigs(ctx context.Context, txn *sql.Tx, connectionPosition int64, rows []types.SlidingSyncRoomConfigUpdate) error
+
 	// SelectRoomConfig retrieves the room config for a room at a specific position
 	SelectRoomConfig(ctx context.Context, txn *sql.Tx, connectionPosition int64, roomID string) (*SlidingSyncRoomConfig, error)
 
@@ -134,6 +141,11 @@ type SlidingSync interface {
 	// UpsertConnectionStream stores stream state for a room at a position
 	// This is the key to delta computation!
 	UpsertConnectionStream(ctx context.Context, txn *sql.Tx, connectionPosition int64, roomID, stream, roomStatus, lastToken string) error
+
+	// UpsertConnectionStreams is UpsertConnectionStream for many rows, in as
+	// few statements as the backend allows. When two rows share a room and
+	// stream, the later one wins.
+	UpsertConnectionStreams(ctx context.Context, txn *sql.Tx, connectionPosition int64, rows []types.SlidingSyncStreamUpdate) error
 
 	// SelectConnectionStream retrieves stream state for a room at a position
 	SelectConnectionStream(ctx context.Context, txn *sql.Tx, connectionPosition int64, roomID, stream string) (*SlidingSyncConnectionStream, error)

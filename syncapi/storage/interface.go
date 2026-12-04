@@ -68,6 +68,15 @@ type DatabaseTransaction interface {
 	KickedRoomIDs(ctx context.Context, userID string) ([]string, error)
 	MembershipCount(ctx context.Context, roomID, membership string, pos types.StreamPosition) (int, error)
 	GetRoomSummary(ctx context.Context, roomID, userID string) (summary *types.Summary, err error)
+	// MembershipCounts is MembershipCount for many rooms and memberships,
+	// keyed by room ID and membership. Zero counts are absent.
+	MembershipCounts(ctx context.Context, roomIDs, memberships []string, pos types.StreamPosition) (map[string]map[string]int, error)
+	// GetRoomSummaries is GetRoomSummary for many rooms, keyed by room ID.
+	GetRoomSummaries(ctx context.Context, roomIDs []string, userID string) (map[string]*types.Summary, error)
+	// MembershipsForUser is SelectMembershipForUser for many rooms, each at
+	// the position at the same index. Rooms in which the user has no
+	// membership at that position are absent.
+	MembershipsForUser(ctx context.Context, userID string, roomIDs []string, positions []int64) (map[string]types.MembershipAt, error)
 	RecentEvents(ctx context.Context, roomIDs []string, r types.Range, eventFilter *synctypes.RoomEventFilter, chronologicalOrder bool, onlySyncEvents bool) (map[string]types.RecentEvents, error)
 	// RecentEventsByTopology returns the latest events of each room up to the stream
 	// position `to` in topological order, oldest first, for the timeline of a room
@@ -116,6 +125,12 @@ type DatabaseTransaction interface {
 	// Returns an empty slice if no state events could be found for this room.
 	// Returns an error if there was an issue with the retrieval.
 	GetStateEventsForRoom(ctx context.Context, roomID string, stateFilterPart *synctypes.StateFilter) (stateEvents []*rstypes.HeaderedEvent, err error)
+	// GetStateEventsForRooms is GetStateEvent for many slots, across rooms.
+	// Slots with no current state are absent.
+	GetStateEventsForRooms(ctx context.Context, keys []types.RoomStateKey) (map[types.RoomStateKey]*rstypes.HeaderedEvent, error)
+	// GetCurrentStateForRooms is GetStateEventsForRoom for many rooms, keyed
+	// by room ID.
+	GetCurrentStateForRooms(ctx context.Context, roomIDs []string, stateFilterPart *synctypes.StateFilter) (map[string][]*rstypes.HeaderedEvent, error)
 	// GetAccountDataInRange returns all account data for a given user inserted or
 	// updated between two given positions
 	// Returns a map following the format data[roomID] = []dataTypes
@@ -349,6 +364,12 @@ type SlidingSync interface {
 	GetOrCreateRequiredStateID(ctx context.Context, connectionKey int64, requiredStateJSON string) (requiredStateID int64, err error)
 	// UpdateRoomConfig stores the room config used at a position
 	UpdateRoomConfig(ctx context.Context, connectionPosition int64, roomID string, timelineLimit int, requiredStateID int64) error
+	// UpdateConnectionRoomState stores the stream states and room configs of
+	// many rooms at a position, in one transaction through the database's
+	// writer. Room configs without a required_state ID get the ID of their
+	// required_state JSON on the connection, which is stored if it is not
+	// already. It writes nothing once the context is done.
+	UpdateConnectionRoomState(ctx context.Context, connectionKey, connectionPosition int64, update types.SlidingSyncRoomStateUpdate) error
 	// GetLatestRoomConfig retrieves the most recent room config for a room on a connection
 	GetLatestRoomConfig(ctx context.Context, connectionKey int64, roomID string) (*types.SlidingSyncRoomConfig, error)
 	// GetLatestRoomConfigsBatch retrieves the most recent room configs for multiple rooms on a connection

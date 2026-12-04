@@ -327,3 +327,35 @@ func (s *receiptStatements) DeleteConnectionReceiptsForRoom(
 	_, err := deleteConnectionReceiptsForRoom.ExecContext(ctx, connectionKey, roomID)
 	return err
 }
+
+// UpsertConnectionReceipts runs UpsertConnectionReceipt in a loop: SQLite
+// runs in process, so a round trip costs next to nothing.
+func (s *receiptStatements) UpsertConnectionReceipts(
+	ctx context.Context,
+	txn *sql.Tx,
+	connectionKey, connectionPosition int64,
+	receipts []types.OutputReceiptEvent,
+) error {
+	for _, r := range receipts {
+		if err := s.UpsertConnectionReceipt(ctx, txn, connectionKey, connectionPosition, r.RoomID, r.Type, r.UserID, r.EventID, r.ThreadID, r.Timestamp); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteConnectionReceiptsForRooms runs DeleteConnectionReceiptsForRoom in a
+// loop.
+func (s *receiptStatements) DeleteConnectionReceiptsForRooms(
+	ctx context.Context,
+	txn *sql.Tx,
+	connectionKey int64,
+	roomIDs []string,
+) error {
+	for _, roomID := range roomIDs {
+		if err := s.DeleteConnectionReceiptsForRoom(ctx, txn, connectionKey, roomID); err != nil {
+			return err
+		}
+	}
+	return nil
+}

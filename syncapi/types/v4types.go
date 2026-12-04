@@ -528,6 +528,52 @@ type SlidingSyncRoomConfig struct {
 	RequiredStateID    int64  // FK to required_state table (deduplicated config)
 }
 
+// SlidingSyncStreamUpdate is one row of stream state a sliding sync
+// response writes to its connection position.
+type SlidingSyncStreamUpdate struct {
+	RoomID     string
+	Stream     string
+	RoomStatus string
+	LastToken  string
+}
+
+// SlidingSyncRoomConfigUpdate is one room config a sliding sync response
+// writes to its connection position. A zero RequiredStateID is resolved from
+// RequiredState, the JSON of the room's required_state, which is stored for
+// the connection if it is not already.
+type SlidingSyncRoomConfigUpdate struct {
+	RoomID          string
+	TimelineLimit   int
+	RequiredStateID int64
+	RequiredState   string
+}
+
+// SlidingSyncRoomStateUpdate holds every per-room row a sliding sync
+// response writes to its connection position.
+type SlidingSyncRoomStateUpdate struct {
+	Streams     []SlidingSyncStreamUpdate
+	RoomConfigs []SlidingSyncRoomConfigUpdate
+}
+
+// Empty reports whether the update writes nothing.
+func (u SlidingSyncRoomStateUpdate) Empty() bool {
+	return len(u.Streams) == 0 && len(u.RoomConfigs) == 0
+}
+
+// RoomStateKey names one slot of a room's current state.
+type RoomStateKey struct {
+	RoomID    string
+	EventType string
+	StateKey  string
+}
+
+// MembershipAt is a user's membership in a room at some position, and the
+// topological position of the event that set it.
+type MembershipAt struct {
+	Membership     string
+	TopologicalPos int64
+}
+
 // HaveSentRoomFlag tracks whether a room has been sent on a connection
 // Based on Synapse's implementation for proper incremental sync.
 type HaveSentRoomFlag string

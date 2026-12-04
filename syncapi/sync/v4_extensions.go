@@ -648,8 +648,8 @@ func accountDataFloorForRoom(connState *V4ConnectionState, roomID string, connec
 	return connectionFrom
 }
 
-// persistAccountDataRoomState records, per room, the account data position that
-// was actually delivered in this response. The roomPositions map must give the
+// persistAccountDataRoomState queues, per room, the account data position that
+// was actually delivered in this response, for persistRoomState to write. The roomPositions map must give the
 // position each room was served up to, which is not necessarily toPos: the
 // query is limited, so a truncated result must not advance a room past what it
 // returned.
@@ -661,7 +661,6 @@ func accountDataFloorForRoom(connState *V4ConnectionState, roomID string, connec
 // No-ops on interrupt/timeout/disconnect responses (ConnectionPosition == 0),
 // which return the unchanged pos and create no position to write to.
 func (rp *RequestPool) persistAccountDataRoomState(
-	ctx context.Context,
 	connState *V4ConnectionState,
 	roomPositions map[string]types.StreamPosition,
 	toPos types.StreamingToken,
@@ -674,25 +673,16 @@ func (rp *RequestPool) persistAccountDataRoomState(
 	}
 
 	for roomID, pos := range roomPositions {
-		if ctx.Err() != nil {
-			return
-		}
 		delivered := toPos
 		delivered.AccountDataPosition = pos
-		if err := rp.db.UpdateConnectionStream(ctx, connState.ConnectionPosition, roomID, accountDataStream, "live", delivered.String()); err != nil {
-			if rp.stopAfterWriteError(ctx, connState) {
-				return
-			}
-			logrus.WithError(err).WithField("room_id", roomID).Warn("[ACCOUNT_DATA] Failed to persist account_data stream state")
-			continue
-		}
+		connState.queueStream(roomID, accountDataStream, "live", delivered.String())
 		connState.AccountDataWritten[roomID] = true
 	}
 }
 
-// copyForwardAccountDataState carries every room's stored account_data position
-// onto this connection position, for rooms persistAccountDataRoomState did not
-// already write.
+// copyForwardAccountDataState queues every room's stored account_data position
+// for this connection position, for rooms persistAccountDataRoomState did not
+// already queue.
 //
 // It must run on every response, not just those that processed the account_data
 // extension. Old positions are cascade-deleted on the next request, so a single
@@ -700,19 +690,12 @@ func (rp *RequestPool) persistAccountDataRoomState(
 // or because the query errored - would otherwise leave the new position with no
 // account_data rows at all, resetting every room's floor to 0 and forcing a
 // full rescan and re-delivery.
-//
-// Once the request context is done it stops and returns the context's error:
-// the response will not be acknowledged, so the position it writes to is
-// discarded on the client's retry anyway.
-func (rp *RequestPool) copyForwardAccountDataState(ctx context.Context, connState *V4ConnectionState) error {
+func (rp *RequestPool) copyForwardAccountDataState(connState *V4ConnectionState) {
 	if connState == nil || connState.ConnectionPosition == 0 {
-		return nil
+		return
 	}
 
 	for roomID, streams := range connState.PreviousStreamStates {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		if connState.AccountDataWritten[roomID] {
 			continue // already written with a fresh position
 		}
@@ -720,14 +703,8 @@ func (rp *RequestPool) copyForwardAccountDataState(ctx context.Context, connStat
 		if !ok {
 			continue
 		}
-		if err := rp.db.UpdateConnectionStream(ctx, connState.ConnectionPosition, roomID, accountDataStream, prevState.RoomStatus, prevState.LastToken); err != nil {
-			if rp.stopAfterWriteError(ctx, connState) {
-				return ctx.Err()
-			}
-			logrus.WithError(err).WithField("room_id", roomID).Warn("[ACCOUNT_DATA] Failed to copy forward account_data stream state")
-		}
+		connState.queueStream(roomID, accountDataStream, prevState.RoomStatus, prevState.LastToken)
 	}
-	return nil
 }
 
 // processAccountDataExtension handles account data extension.
@@ -949,7 +926,7 @@ func (rp *RequestPool) processAccountDataExtension(
 		"num_room_keys": len(resp.Rooms),
 	}).Debug("[ACCOUNT_DATA] Returning account data response")
 
-	rp.persistAccountDataRoomState(ctx, connState, roomPositions, toPos)
+	rp.persistAccountDataRoomState(connState, roomPositions, toPos)
 
 	// Return lastPos so v4 sync can update the account data position in the response token
 	return resp, lastPos, nil

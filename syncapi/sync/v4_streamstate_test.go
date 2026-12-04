@@ -17,7 +17,7 @@ import (
 	"codefloe.com/pat-s/zendrite/syncapi/types"
 )
 
-// streamStateWrite records one UpdateConnectionStream call.
+// streamStateWrite records one stream state row written.
 type streamStateWrite struct {
 	position  int64
 	stream    string
@@ -51,17 +51,32 @@ func newMockStreamStateDB() *mockStreamStateDB {
 	}
 }
 
-func (m *mockStreamStateDB) UpdateConnectionStream(_ context.Context, connectionPosition int64, roomID, stream, roomStatus, lastToken string) error {
-	if m.failFor[roomID] {
-		return errors.New("write failed")
+// UpdateConnectionRoomState records the stream state rows of the update, or
+// none of them if one is for a room in failFor, as a transaction would.
+func (m *mockStreamStateDB) UpdateConnectionRoomState(_ context.Context, _, connectionPosition int64, update types.SlidingSyncRoomStateUpdate) error {
+	for _, row := range update.Streams {
+		if m.failFor[row.RoomID] {
+			return errors.New("write failed")
+		}
 	}
-	m.writes[streamKey(roomID, stream)] = streamStateWrite{
-		position:  connectionPosition,
-		stream:    stream,
-		status:    roomStatus,
-		lastToken: lastToken,
+	for _, row := range update.Streams {
+		m.writes[streamKey(row.RoomID, row.Stream)] = streamStateWrite{
+			position:  connectionPosition,
+			stream:    row.Stream,
+			status:    row.RoomStatus,
+			lastToken: row.LastToken,
+		}
 	}
 	return nil
+}
+
+// copyForwardStreamStates runs copyForwardStreamStates and writes what it
+// queued, as a response does.
+func copyForwardStreamStates(t *testing.T, rp *RequestPool, state *V4ConnectionState, roomsToPopulate map[string]types.RoomSubscriptionConfig) int {
+	t.Helper()
+	copied := rp.copyForwardStreamStates(state, roomsToPopulate)
+	require.NoError(t, rp.persistRoomState(context.Background(), state))
+	return copied
 }
 
 // TestCopyForwardStreamStates covers the state a room is left in when it was
@@ -95,11 +110,10 @@ func TestCopyForwardStreamStates(t *testing.T) {
 		db := newMockStreamStateDB()
 		rp := &RequestPool{db: db}
 
-		copied, err := rp.copyForwardStreamStates(context.Background(), connState(), map[string]types.RoomSubscriptionConfig{
+		copied := copyForwardStreamStates(t, rp, connState(), map[string]types.RoomSubscriptionConfig{
 			sentRoom: {TimelineLimit: 10},
 		})
 
-		require.NoError(t, err)
 		assert.Equal(t, 1, copied)
 		require.Contains(t, db.writes, streamKey(droppedRoom, "events"))
 		assert.Equal(t, streamStateWrite{
@@ -116,11 +130,10 @@ func TestCopyForwardStreamStates(t *testing.T) {
 		db := newMockStreamStateDB()
 		rp := &RequestPool{db: db}
 
-		_, err := rp.copyForwardStreamStates(context.Background(), connState(), map[string]types.RoomSubscriptionConfig{
+		copyForwardStreamStates(t, rp, connState(), map[string]types.RoomSubscriptionConfig{
 			sentRoom: {TimelineLimit: 10},
 		})
 
-		require.NoError(t, err)
 		// The room is written by the main response loop instead, which marks it live.
 		assert.NotContains(t, db.writes, streamKey(sentRoom, "events"))
 	})
@@ -133,9 +146,8 @@ func TestCopyForwardStreamStates(t *testing.T) {
 		state := connState()
 		state.PreviousStreamStates[droppedRoom]["events"].RoomStatus = types.HaveSentRoomPreviously.String()
 
-		copied, err := rp.copyForwardStreamStates(context.Background(), state, nil)
+		copied := copyForwardStreamStates(t, rp, state, nil)
 
-		require.NoError(t, err)
 		assert.Equal(t, 2, copied)
 		assert.Equal(t, lastToken, db.writes[streamKey(droppedRoom, "events")].lastToken,
 			"the gap start must not move forward while a room stays unsent")
@@ -153,25 +165,23 @@ func TestCopyForwardStreamStates(t *testing.T) {
 			},
 		}
 
-		copied, err := rp.copyForwardStreamStates(context.Background(), state, nil)
+		copied := copyForwardStreamStates(t, rp, state, nil)
 
-		require.NoError(t, err)
 		assert.Equal(t, 0, copied)
 		assert.Empty(t, db.writes)
 	})
 
-	t.Run("a failed write does not stop the remaining rooms", func(t *testing.T) {
+	t.Run("a failed write is logged, not treated as cancellation", func(t *testing.T) {
 		t.Parallel()
 
 		db := newMockStreamStateDB()
 		db.failFor[droppedRoom] = true
 		rp := &RequestPool{db: db}
+		state := connState()
 
-		copied, err := rp.copyForwardStreamStates(context.Background(), connState(), nil)
-
-		require.NoError(t, err, "a genuine write failure is logged, not treated as cancellation")
-		assert.Equal(t, 1, copied)
-		assert.NotContains(t, db.writes, streamKey(droppedRoom, "events"))
-		assert.Contains(t, db.writes, streamKey(sentRoom, "events"))
+		assert.Equal(t, 2, rp.copyForwardStreamStates(state, nil))
+		require.NoError(t, rp.persistRoomState(context.Background(), state))
+		assert.Empty(t, db.writes, "the rows are written in one transaction")
+		assert.True(t, state.pendingRoomState.Empty(), "the rows are not written twice")
 	})
 }

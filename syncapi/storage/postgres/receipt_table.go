@@ -10,6 +10,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 
 	"codefloe.com/pat-s/gomatrixserverlib/spec"
 
@@ -79,6 +80,21 @@ const upsertConnectionReceiptSQL = "" +
 	"ON CONFLICT (connection_key, room_id, receipt_type, user_id, thread_id) " +
 	"DO UPDATE SET last_delivered_event_id = $5, last_delivered_ts = $7, connection_position = $8"
 
+// upsertConnectionReceiptsSQL is upsertConnectionReceiptSQL for many rows in
+// one round trip. The rows must not share a room, type, user and thread.
+const upsertConnectionReceiptsSQL = "" +
+	"INSERT INTO syncapi_sliding_sync_connection_receipts " +
+	"(connection_key, room_id, receipt_type, user_id, last_delivered_event_id, thread_id, last_delivered_ts, connection_position) " +
+	"SELECT $1, room_id, receipt_type, user_id, event_id, thread_id, ts, $2 " +
+	"FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::bigint[]) " +
+	"AS rows(room_id, receipt_type, user_id, event_id, thread_id, ts) " +
+	"ON CONFLICT (connection_key, room_id, receipt_type, user_id, thread_id) " +
+	"DO UPDATE SET last_delivered_event_id = EXCLUDED.last_delivered_event_id, " +
+	"last_delivered_ts = EXCLUDED.last_delivered_ts, connection_position = EXCLUDED.connection_position"
+
+const deleteConnectionReceiptsForRoomsSQL = "" +
+	"DELETE FROM syncapi_sliding_sync_connection_receipts WHERE connection_key = $1 AND room_id = ANY($2)"
+
 const deleteConnectionReceiptsSQL = "" +
 	"DELETE FROM syncapi_sliding_sync_connection_receipts WHERE connection_key = $1"
 
@@ -102,13 +118,15 @@ type receiptStatements struct {
 	selectMaxReceiptID *sql.Stmt
 	purgeReceiptsStmt  *sql.Stmt
 	// New statements for per-connection tracking
-	selectLatestUserReceipts        *sql.Stmt
-	selectConnectionReceipts        *sql.Stmt
-	upsertConnectionReceipt         *sql.Stmt
-	deleteConnectionReceipts        *sql.Stmt
-	deleteConnectionReceiptsForRoom *sql.Stmt
-	acknowledgeConnectionReceipts   *sql.Stmt
-	forgetPendingConnectionReceipts *sql.Stmt
+	selectLatestUserReceipts         *sql.Stmt
+	selectConnectionReceipts         *sql.Stmt
+	upsertConnectionReceipt          *sql.Stmt
+	deleteConnectionReceipts         *sql.Stmt
+	deleteConnectionReceiptsForRoom  *sql.Stmt
+	acknowledgeConnectionReceipts    *sql.Stmt
+	forgetPendingConnectionReceipts  *sql.Stmt
+	upsertConnectionReceipts         *sql.Stmt
+	deleteConnectionReceiptsForRooms *sql.Stmt
 }
 
 func NewPostgresReceiptsTable(db *sql.DB) (tables.Receipts, error) {
@@ -152,6 +170,8 @@ func NewPostgresReceiptsTable(db *sql.DB) (tables.Receipts, error) {
 		{&r.deleteConnectionReceiptsForRoom, deleteConnectionReceiptsForRoomSQL},
 		{&r.acknowledgeConnectionReceipts, acknowledgeConnectionReceiptsSQL},
 		{&r.forgetPendingConnectionReceipts, forgetPendingConnectionReceiptsSQL},
+		{&r.upsertConnectionReceipts, upsertConnectionReceiptsSQL},
+		{&r.deleteConnectionReceiptsForRooms, deleteConnectionReceiptsForRoomsSQL},
 	}.Prepare(db)
 }
 
@@ -321,5 +341,46 @@ func (s *receiptStatements) DeleteConnectionReceiptsForRoom(
 ) error {
 	deleteConnectionReceiptsForRoom := sqlutil.TxStmt(txn, s.deleteConnectionReceiptsForRoom)
 	_, err := deleteConnectionReceiptsForRoom.ExecContext(ctx, connectionKey, roomID)
+	return err
+}
+
+func (s *receiptStatements) UpsertConnectionReceipts(
+	ctx context.Context,
+	txn *sql.Tx,
+	connectionKey, connectionPosition int64,
+	receipts []types.OutputReceiptEvent,
+) error {
+	receipts = sqlutil.LastByKey(receipts, func(r types.OutputReceiptEvent) [4]string {
+		return [4]string{r.RoomID, r.Type, r.UserID, r.ThreadID}
+	})
+	stmt := sqlutil.TxStmt(txn, s.upsertConnectionReceipts)
+	for chunk := range slices.Chunk(receipts, upsertChunkSize) {
+		roomIDs := make([]string, len(chunk))
+		receiptTypes := make([]string, len(chunk))
+		userIDs := make([]string, len(chunk))
+		eventIDs := make([]string, len(chunk))
+		threadIDs := make([]string, len(chunk))
+		timestamps := make([]int64, len(chunk))
+		for i, r := range chunk {
+			roomIDs[i], receiptTypes[i], userIDs[i] = r.RoomID, r.Type, r.UserID
+			eventIDs[i], threadIDs[i], timestamps[i] = r.EventID, r.ThreadID, int64(r.Timestamp)
+		}
+		if _, err := stmt.ExecContext(ctx, connectionKey, connectionPosition, roomIDs, receiptTypes, userIDs, eventIDs, threadIDs, timestamps); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *receiptStatements) DeleteConnectionReceiptsForRooms(
+	ctx context.Context,
+	txn *sql.Tx,
+	connectionKey int64,
+	roomIDs []string,
+) error {
+	if len(roomIDs) == 0 {
+		return nil
+	}
+	_, err := sqlutil.TxStmt(txn, s.deleteConnectionReceiptsForRooms).ExecContext(ctx, connectionKey, roomIDs)
 	return err
 }

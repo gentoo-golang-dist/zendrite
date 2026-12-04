@@ -223,7 +223,7 @@ func (rp *RequestPool) processProfilesExtension(
 		return nil, served, err
 	}
 
-	rp.persistProfilesRoomState(ctx, connState, subset, fieldsKey)
+	rp.persistProfilesRoomState(connState, subset, fieldsKey)
 	if len(users) == 0 {
 		return nil, served, nil
 	}
@@ -567,14 +567,15 @@ func (rp *RequestPool) profileFields(
 	return fields, true
 }
 
-// persistProfilesRoomState records that the member profiles of the rooms were
-// sent with the given fields, at this response's connection position. The
+// persistProfilesRoomState queues, for persistRoomState to write, that the
+// member profiles of the rooms were sent with the given fields, at this
+// response's connection position. The
 // client acknowledges them by syncing from it; a retry from the previous
 // position finds them unsent and sends them again.
 //
 // Rooms it does not write are carried over by copyForwardProfilesState, which
 // runs for every response.
-func (rp *RequestPool) persistProfilesRoomState(ctx context.Context, connState *V4ConnectionState, roomIDs []string, fieldsKey string) {
+func (rp *RequestPool) persistProfilesRoomState(connState *V4ConnectionState, roomIDs []string, fieldsKey string) {
 	if connState == nil || connState.ConnectionPosition == 0 {
 		return
 	}
@@ -582,31 +583,19 @@ func (rp *RequestPool) persistProfilesRoomState(ctx context.Context, connState *
 		connState.ProfilesWritten = make(map[string]bool, len(roomIDs))
 	}
 	for _, roomID := range roomIDs {
-		if ctx.Err() != nil {
-			return
-		}
-		if err := rp.db.UpdateConnectionStream(ctx, connState.ConnectionPosition, roomID, profilesStream, "live", fieldsKey); err != nil {
-			if rp.stopAfterWriteError(ctx, connState) {
-				return
-			}
-			logrus.WithError(err).WithField("room_id", roomID).Warn("[PROFILES] Failed to persist profiles stream state")
-			continue
-		}
+		connState.queueStream(roomID, profilesStream, "live", fieldsKey)
 		connState.ProfilesWritten[roomID] = true
 	}
 }
 
-// copyForwardProfilesState carries every room's profiles stream state onto
+// copyForwardProfilesState queues every room's profiles stream state for
 // this connection position, for rooms persistProfilesRoomState did not
-// already write, like copyForwardAccountDataState.
-func (rp *RequestPool) copyForwardProfilesState(ctx context.Context, connState *V4ConnectionState) error {
+// already queue, like copyForwardAccountDataState.
+func (rp *RequestPool) copyForwardProfilesState(connState *V4ConnectionState) {
 	if connState == nil || connState.ConnectionPosition == 0 {
-		return nil
+		return
 	}
 	for roomID, streams := range connState.PreviousStreamStates {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		if connState.ProfilesWritten[roomID] {
 			continue
 		}
@@ -614,12 +603,6 @@ func (rp *RequestPool) copyForwardProfilesState(ctx context.Context, connState *
 		if !ok {
 			continue
 		}
-		if err := rp.db.UpdateConnectionStream(ctx, connState.ConnectionPosition, roomID, profilesStream, prevState.RoomStatus, prevState.LastToken); err != nil {
-			if rp.stopAfterWriteError(ctx, connState) {
-				return ctx.Err()
-			}
-			logrus.WithError(err).WithField("room_id", roomID).Warn("[PROFILES] Failed to copy forward profiles stream state")
-		}
+		connState.queueStream(roomID, profilesStream, prevState.RoomStatus, prevState.LastToken)
 	}
-	return nil
 }

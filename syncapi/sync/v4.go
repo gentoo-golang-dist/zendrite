@@ -91,6 +91,9 @@ type V4ConnectionState struct {
 	// Rooms whose profiles stream state this response has already written,
 	// so copyForwardProfilesState knows which ones still need carrying over.
 	ProfilesWritten map[string]bool
+	// pendingRoomState holds the per-room rows the response writes to
+	// ConnectionPosition, all at once in persistRoomState.
+	pendingRoomState types.SlidingSyncRoomStateUpdate
 	// supersede cancels the request once its ConnectionPosition is found to
 	// have been deleted by a newer request on the same connection. Nil in
 	// tests that build a connection state by hand.
@@ -271,36 +274,17 @@ func logV4Response(response any, userID, deviceID string, statusCode int) {
 	}
 }
 
-// copyForwardStreamStates persists the "events" stream state of every room the
-// client has been sent on this connection but which is absent from the response
-// being built, so that cascade-deleting old positions does not lose it and make
-// the room look like it was never sent.
-//
-// Each such room is recorded as PREVIOUSLY rather than keeping its stored
-// status, mirroring Synapse's record_unsent_rooms: the room was sent before but
-// is not part of this response. LastToken is carried over untouched, so it keeps
-// pointing at the position the room was last actually sent at, which is where a
-// future gap recovery has to resume from.
-//
-// Nothing distinguishes PREVIOUSLY from LIVE when reading the state back yet
-// (see determineRoomStreamState's callers), so this only aligns what is stored
-// with the state machine documented on types.HaveSentRoomFlag.
-//
-// It returns the number of rooms whose state was copied forward. Once the
-// request context is done it stops and returns the context's error instead of
-// failing, and logging, one write per remaining room: the client is gone, so
-// the new position is never acknowledged and is deleted when the client
-// retries from the position it still holds.
+// copyForwardStreamStates queues the events stream state of every room the
+// client has been sent on this connection but which is absent from the
+// response being built, marked as previously sent. Without it, cascade-deleting
+// the old position loses the state, and the room's next appearance is mistaken
+// for one the client has never seen. It returns how many rooms it queued.
 func (rp *RequestPool) copyForwardStreamStates(
-	ctx context.Context,
 	connState *V4ConnectionState,
 	roomsToPopulate map[string]types.RoomSubscriptionConfig,
-) (int, error) {
+) int {
 	copiedCount := 0
 	for roomID, streams := range connState.PreviousStreamStates {
-		if err := ctx.Err(); err != nil {
-			return copiedCount, err
-		}
 		// Skip rooms that were processed in this response (they already have updated state)
 		if _, processed := roomsToPopulate[roomID]; processed {
 			continue
@@ -309,65 +293,75 @@ func (rp *RequestPool) copyForwardStreamStates(
 		if !ok {
 			continue
 		}
-		if updateErr := rp.db.UpdateConnectionStream(ctx, connState.ConnectionPosition, roomID, "events", types.HaveSentRoomPreviously.String(), eventsStream.LastToken); updateErr != nil {
-			if rp.stopAfterWriteError(ctx, connState) {
-				return copiedCount, ctx.Err()
-			}
-			logrus.WithError(updateErr).WithFields(logrus.Fields{
-				"room_id":             roomID,
-				"connection_position": connState.ConnectionPosition,
-			}).Error("[V4_STATE_DEBUG] Failed to copy forward stream state")
-			continue
-		}
+		connState.queueStream(roomID, "events", types.HaveSentRoomPreviously.String(), eventsStream.LastToken)
 		copiedCount++
 	}
-	if copiedCount > 0 {
-		logrus.WithFields(logrus.Fields{
-			"copied_count":        copiedCount,
-			"connection_position": connState.ConnectionPosition,
-		}).Debug("[V4_STATE_DEBUG] Copied forward stream states for unchanged rooms")
-	}
-	return copiedCount, nil
+	return copiedCount
 }
 
-// copyForwardRoomConfigs persists the room config of every room the client has
+// copyForwardRoomConfigs queues the room config of every room the client has
 // been sent on this connection but which is absent from the response being
 // built. Without it, cascade-deleting the old position loses the config and
 // the room's next appearance is mistaken for a timeline expansion.
-//
-// Like copyForwardStreamStates, it stops at the first sign of cancellation and
-// returns the context's error.
 func (rp *RequestPool) copyForwardRoomConfigs(
-	ctx context.Context,
 	connState *V4ConnectionState,
 	roomsToPopulate map[string]types.RoomSubscriptionConfig,
-) error {
-	copiedCount := 0
+) {
 	for roomID, prevConfig := range connState.PreviousRoomConfigs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		// Skip rooms that were processed in this response (they already have updated config)
 		if _, processed := roomsToPopulate[roomID]; processed {
 			continue
 		}
-		if updateErr := rp.db.UpdateRoomConfig(ctx, connState.ConnectionPosition, roomID, prevConfig.TimelineLimit, prevConfig.RequiredStateID); updateErr != nil {
-			if rp.stopAfterWriteError(ctx, connState) {
-				return ctx.Err()
-			}
-			logrus.WithError(updateErr).WithFields(logrus.Fields{
-				"room_id":             roomID,
-				"connection_position": connState.ConnectionPosition,
-			}).Error("[V4_STATE_DEBUG] Failed to copy forward room config")
-			continue
-		}
-		copiedCount++
+		connState.queueRoomConfig(types.SlidingSyncRoomConfigUpdate{
+			RoomID:          roomID,
+			TimelineLimit:   prevConfig.TimelineLimit,
+			RequiredStateID: prevConfig.RequiredStateID,
+		})
 	}
-	if copiedCount > 0 {
-		logrus.WithFields(logrus.Fields{
-			"copied_count":        copiedCount,
+}
+
+// queueStream adds a row of stream state to those the response writes to its
+// connection position in persistRoomState.
+func (s *V4ConnectionState) queueStream(roomID, stream, roomStatus, lastToken string) {
+	s.pendingRoomState.Streams = append(s.pendingRoomState.Streams, types.SlidingSyncStreamUpdate{
+		RoomID: roomID, Stream: stream, RoomStatus: roomStatus, LastToken: lastToken,
+	})
+}
+
+// queueRoomConfig adds a room config to those the response writes to its
+// connection position in persistRoomState.
+func (s *V4ConnectionState) queueRoomConfig(config types.SlidingSyncRoomConfigUpdate) {
+	s.pendingRoomState.RoomConfigs = append(s.pendingRoomState.RoomConfigs, config)
+}
+
+// persistRoomState writes every per-room row the response has queued to its
+// connection position, in one transaction rather than one per row: on a
+// database a few milliseconds away, a transaction per row cost a response
+// with a hundred rooms the better part of a second.
+//
+// Once the request has ended, because the client went away or a newer request
+// superseded it, it writes nothing and returns the context's error, and the
+// caller abandons the response. Other failures are logged and leave the rows
+// unwritten: the next request from this position then treats the rooms as
+// never sent and sends them in full.
+func (rp *RequestPool) persistRoomState(ctx context.Context, connState *V4ConnectionState) error {
+	update := connState.pendingRoomState
+	connState.pendingRoomState = types.SlidingSyncRoomStateUpdate{}
+	if update.Empty() || connState.ConnectionPosition == 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := rp.db.UpdateConnectionRoomState(ctx, connState.ConnectionKey, connState.ConnectionPosition, update); err != nil {
+		if rp.stopAfterWriteError(ctx, connState) {
+			return ctx.Err()
+		}
+		logrus.WithError(err).WithFields(logrus.Fields{
 			"connection_position": connState.ConnectionPosition,
-		}).Debug("[V4_STATE_DEBUG] Copied forward room configs for unchanged rooms")
+			"streams":             len(update.Streams),
+			"room_configs":        len(update.RoomConfigs),
+		}).Error("[V4_STATE_DEBUG] Failed to persist room stream states")
 	}
 	return nil
 }
@@ -1104,9 +1098,11 @@ func (rp *RequestPool) onIncomingSyncRequestV4(req *http.Request, device *userap
 				//
 				// determineRoomStreamState issues membership queries, so each
 				// candidate's state is resolved once and reused for both checks.
+				// The membership queries are made once for all candidates.
+				stateSnapshot := prefetchStreamStateMemberships(ctx, filterSnapshot, candidateRoomIDs, connState, device.UserID) //nolint:contextcheck
 				roomStates := make(map[string]types.RoomStreamState, len(roomsToPopulate))
 				for roomID := range roomsToPopulate {
-					roomStates[roomID] = determineRoomStreamState(ctx, filterSnapshot, connState, roomID, device.UserID) //nolint:contextcheck
+					roomStates[roomID] = determineRoomStreamState(ctx, stateSnapshot, connState, roomID, device.UserID) //nolint:contextcheck
 				}
 
 				for roomID, roomState := range roomStates {
@@ -1254,6 +1250,9 @@ func (rp *RequestPool) onIncomingSyncRequestV4(req *http.Request, device *userap
 			"from_subscriptions":    len(v4Req.RoomSubscriptions),
 		}).Debug("[V4_SYNC] Populating room data")
 
+		// The lookups every room makes are made once, for all of them.
+		roomSnapshot := rp.prefetchRoomData(ctx, snapshot, roomsToPopulate, connState, device.UserID, currentPos, since == nil) //nolint:contextcheck
+
 	populate:
 		for roomID, config := range roomsToPopulate {
 			if ctx.Err() != nil {
@@ -1261,7 +1260,7 @@ func (rp *RequestPool) onIncomingSyncRequestV4(req *http.Request, device *userap
 			}
 			// Phase 10: Determine room state from previous stream states
 			// This drives incremental sync behavior (initial vs live vs previously)
-			roomState := determineRoomStreamState(ctx, snapshot, connState, roomID, device.UserID) //nolint:contextcheck
+			roomState := determineRoomStreamState(ctx, roomSnapshot, connState, roomID, device.UserID) //nolint:contextcheck
 
 			// Check for timeline expansion per MSC4186
 			// Per MSC4186: "if the timeline_limit has increased (to say N) the server SHOULD
@@ -1329,7 +1328,7 @@ func (rp *RequestPool) onIncomingSyncRequestV4(req *http.Request, device *userap
 				fromPosPtr = &since.StreamToken
 			}
 
-			roomData, buildErr := rp.BuildRoomData(ctx, snapshot, roomID, device.UserID, config.TimelineLimit, roomState, currentPos, fromPosPtr, requiredStateConfig, timelineExpanded) //nolint:contextcheck
+			roomData, buildErr := rp.BuildRoomData(ctx, roomSnapshot, roomID, device.UserID, config.TimelineLimit, roomState, currentPos, fromPosPtr, requiredStateConfig, timelineExpanded) //nolint:contextcheck
 			if buildErr != nil {
 				if ctx.Err() != nil {
 					break populate
@@ -1351,84 +1350,28 @@ func (rp *RequestPool) onIncomingSyncRequestV4(req *http.Request, device *userap
 
 			// Phase 10: Track stream state for "events" stream
 			// Store current position so we can compute deltas next time
-			// Room is sent in this response, so mark as "live" for next sync
-			roomStatus := types.HaveSentRoomLive.String()
-			lastToken := currentPos.String()
-			logrus.WithFields(logrus.Fields{
-				"room_id":             roomID,
-				"connection_position": connState.ConnectionPosition,
-				"room_status":         roomStatus,
-				"last_token":          lastToken,
-			}).Debug("[V4_STATE_DEBUG] Persisting stream state to database")
-			if streamErr := rp.db.UpdateConnectionStream(ctx, connState.ConnectionPosition, roomID, "events", roomStatus, lastToken); streamErr != nil { //nolint:contextcheck
-				if rp.stopAfterWriteError(ctx, connState) { //nolint:contextcheck
-					break populate
-				}
-				logrus.WithError(streamErr).WithFields(logrus.Fields{
-					"room_id":             roomID,
-					"connection_position": connState.ConnectionPosition,
-				}).Error("[V4_STATE_DEBUG] Failed to persist stream state")
-				// Continue anyway - this is not fatal
-			} else {
-				logrus.WithFields(logrus.Fields{
-					"room_id":             roomID,
-					"connection_position": connState.ConnectionPosition,
-				}).Debug("[V4_STATE_DEBUG] Successfully persisted stream state")
-			}
+			// Room is sent in this response, so mark as "live" for next sync.
+			// The row is written with the rest of the response's rows by
+			// persistRoomState.
+			connState.queueStream(roomID, "events", types.HaveSentRoomLive.String(), currentPos.String())
 
 			// Track room config (timeline_limit) for detecting expanded subscriptions
 			// This allows us to detect when a client increases timeline_limit and needs more events
-			// We need a valid required_state_id due to foreign key constraint
-			var requiredStateID int64
+			// The required_state is stored deduplicated, by its JSON; a room
+			// without one, or whose one cannot be serialized, gets an empty config.
+			requiredStateJSON := "[]"
 			if requiredStateConfig != nil {
-				// Serialize required_state to JSON for deduplication
-				requiredStateJSON, marshalErr := json.Marshal(requiredStateConfig)
-				if marshalErr != nil {
+				if marshaled, marshalErr := json.Marshal(requiredStateConfig); marshalErr != nil {
 					logrus.WithError(marshalErr).WithField("room_id", roomID).Error("[V4_STATE_DEBUG] Failed to serialize required_state")
 				} else {
-					var getErr error
-					requiredStateID, getErr = rp.db.GetOrCreateRequiredStateID(ctx, connState.ConnectionKey, string(requiredStateJSON)) //nolint:contextcheck
-					if getErr != nil {
-						if ctx.Err() != nil {
-							break populate
-						}
-						logrus.WithError(getErr).WithField("room_id", roomID).Error("[V4_STATE_DEBUG] Failed to get/create required_state_id")
-					}
+					requiredStateJSON = string(marshaled)
 				}
 			}
-			// If no required_state or error, use a default empty config
-			if requiredStateID == 0 {
-				emptyJSON := "[]"
-				var defaultErr error
-				requiredStateID, defaultErr = rp.db.GetOrCreateRequiredStateID(ctx, connState.ConnectionKey, emptyJSON) //nolint:contextcheck
-				if defaultErr != nil {
-					if ctx.Err() != nil {
-						break populate
-					}
-					logrus.WithError(defaultErr).WithField("room_id", roomID).Error("[V4_STATE_DEBUG] Failed to get/create default required_state_id")
-					// Continue without storing room config - this will cause timeline expansion to repeat
-					// but at least it won't cause the sync to fail
-				}
-			}
-			if requiredStateID != 0 {
-				if configErr := rp.db.UpdateRoomConfig(ctx, connState.ConnectionPosition, roomID, config.TimelineLimit, requiredStateID); configErr != nil { //nolint:contextcheck
-					if rp.stopAfterWriteError(ctx, connState) { //nolint:contextcheck
-						break populate
-					}
-					logrus.WithError(configErr).WithFields(logrus.Fields{
-						"room_id":           roomID,
-						"timeline_limit":    config.TimelineLimit,
-						"required_state_id": requiredStateID,
-					}).Error("[V4_STATE_DEBUG] Failed to persist room config")
-					// Continue anyway - this is not fatal
-				} else {
-					logrus.WithFields(logrus.Fields{
-						"room_id":           roomID,
-						"timeline_limit":    config.TimelineLimit,
-						"required_state_id": requiredStateID,
-					}).Debug("[V4_STATE_DEBUG] Persisted room config for timeline expansion tracking")
-				}
-			}
+			connState.queueRoomConfig(types.SlidingSyncRoomConfigUpdate{
+				RoomID:        roomID,
+				TimelineLimit: config.TimelineLimit,
+				RequiredState: requiredStateJSON,
+			})
 		}
 
 		// A pass the client gave up on is never acknowledged, so stop here
@@ -1443,9 +1386,7 @@ func (rp *RequestPool) onIncomingSyncRequestV4(req *http.Request, device *userap
 		// This causes those rooms to incorrectly appear as "never sent" on the next request,
 		// even though they were sent before.
 		if since != nil && connState.PreviousStreamStates != nil {
-			if _, copyErr := rp.copyForwardStreamStates(ctx, connState, roomsToPopulate); copyErr != nil { //nolint:contextcheck
-				return abandonV4Sync(ctx, since, connState) //nolint:contextcheck
-			}
+			rp.copyForwardStreamStates(connState, roomsToPopulate)
 		}
 
 		// CRITICAL FIX: Copy forward room configs for rooms that were previously sent
@@ -1453,9 +1394,7 @@ func (rp *RequestPool) onIncomingSyncRequestV4(req *http.Request, device *userap
 		// (via cascade delete), we lose the room config for rooms that had no changes.
 		// This causes those rooms to incorrectly trigger timeline expansion on the next request.
 		if since != nil && connState.PreviousRoomConfigs != nil {
-			if copyErr := rp.copyForwardRoomConfigs(ctx, connState, roomsToPopulate); copyErr != nil { //nolint:contextcheck
-				return abandonV4Sync(ctx, since, connState) //nolint:contextcheck
-			}
+			rp.copyForwardRoomConfigs(connState, roomsToPopulate)
 		}
 
 		// Phase 9: Process extensions
@@ -1475,11 +1414,11 @@ func (rp *RequestPool) onIncomingSyncRequestV4(req *http.Request, device *userap
 		// Runs whether or not the account_data extension was processed: rooms it
 		// did not write still need their stored position carried onto this
 		// connection position before the old one is cascade-deleted.
-		if copyErr := rp.copyForwardAccountDataState(ctx, connState); copyErr != nil { //nolint:contextcheck
-			return abandonV4Sync(ctx, since, connState) //nolint:contextcheck
-		}
+		rp.copyForwardAccountDataState(connState)
 		// Likewise for the rooms whose member profiles were sent (MSC4262).
-		if copyErr := rp.copyForwardProfilesState(ctx, connState); copyErr != nil { //nolint:contextcheck
+		rp.copyForwardProfilesState(connState)
+		// Every per-room row of the response goes out in one transaction.
+		if persistErr := rp.persistRoomState(ctx, connState); persistErr != nil { //nolint:contextcheck
 			return abandonV4Sync(ctx, since, connState) //nolint:contextcheck
 		}
 		// A newer request on this connection may have deleted this position

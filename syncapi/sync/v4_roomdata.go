@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 
 	"codefloe.com/pat-s/gomatrixserverlib/spec"
 	"github.com/sirupsen/logrus"
@@ -277,7 +278,7 @@ func (rp *RequestPool) BuildRoomData(
 	roomData.NumLive = numLive
 
 	// Additional room fields
-	roomData.IsDM = rp.isDirectMessage(ctx, roomID, userID)
+	roomData.IsDM = rp.isDirectMessageIn(ctx, snapshot, roomID, userID)
 	roomData.BumpStamp = rp.calculateBumpStamp(ctx, snapshot, roomID, roomData.Timeline)
 	roomData.Heroes = rp.getHeroes(ctx, snapshot, roomID, userID)
 
@@ -824,54 +825,13 @@ func (rp *RequestPool) fetchTargetedState(
 	config *types.RequiredStateConfig,
 	lazySenders map[string]bool,
 ) ([]*rstypes.HeaderedEvent, error) {
-	// Collect non-member types and member state_keys separately.
-	nonMemberTypes := map[string]bool{}
-	// memberKeys tracks specific state_keys for m.room.member point queries.
-	// nil means "not requested", empty means "requested but no keys resolved yet".
-	var memberKeys map[string]bool
-	needAllMembers := false
-
-	for _, pattern := range config.Include {
-		if len(pattern) != 2 { //nolint:mnd
-			continue
-		}
-		evType, stateKeyPattern := pattern[0], pattern[1]
-
-		if evType == "m.room.member" {
-			if memberKeys == nil {
-				memberKeys = map[string]bool{}
-			}
-			switch stateKeyPattern {
-			case "*":
-				needAllMembers = true
-			case "$ME":
-				memberKeys[userID] = true
-			case "$LAZY":
-				for sender := range lazySenders {
-					memberKeys[sender] = true
-				}
-			default:
-				// Literal state_key
-				memberKeys[stateKeyPattern] = true
-			}
-		} else {
-			// For non-member types with a specific state_key, we still collect
-			// the type and fetch via the type filter. The state_key filtering
-			// happens in Go since the SQL doesn't support state_key filtering,
-			// but non-member types are few so this is fine.
-			nonMemberTypes[evType] = true
-		}
-	}
+	nonMemberTypes, needAllMembers, memberKeys := targetedStateQueries(config, userID, lazySenders)
 
 	var result []*rstypes.HeaderedEvent
 
 	// Fetch non-member state events using a type filter.
 	if len(nonMemberTypes) > 0 {
-		types := make([]string, 0, len(nonMemberTypes))
-		for t := range nonMemberTypes {
-			types = append(types, t)
-		}
-		filter := synctypes.StateFilter{Types: &types}
+		filter := synctypes.StateFilter{Types: &nonMemberTypes}
 		events, err := snapshot.GetStateEventsForRoom(ctx, roomID, &filter)
 		if err != nil {
 			return nil, err
@@ -913,6 +873,54 @@ func (rp *RequestPool) fetchTargetedState(
 	}
 
 	return result, nil
+}
+
+// targetedStateQueries works out the queries fetchTargetedState makes for
+// config: one for the non-member types it names, in sorted order, one for all
+// members if it asks for them, and otherwise one per member state key it
+// names. MemberKeys is nil if config names no member.
+func targetedStateQueries(
+	config *types.RequiredStateConfig,
+	userID string,
+	lazySenders map[string]bool,
+) (nonMemberTypes []string, needAllMembers bool, memberKeys map[string]bool) {
+	nonMemberSet := map[string]bool{}
+	for _, pattern := range config.Include {
+		if len(pattern) != 2 { //nolint:mnd
+			continue
+		}
+		evType, stateKeyPattern := pattern[0], pattern[1]
+
+		if evType == "m.room.member" {
+			if memberKeys == nil {
+				memberKeys = map[string]bool{}
+			}
+			switch stateKeyPattern {
+			case "*":
+				needAllMembers = true
+			case "$ME":
+				memberKeys[userID] = true
+			case "$LAZY":
+				for sender := range lazySenders {
+					memberKeys[sender] = true
+				}
+			default:
+				// Literal state_key
+				memberKeys[stateKeyPattern] = true
+			}
+		} else {
+			// For non-member types with a specific state_key, we still collect
+			// the type and fetch via the type filter. The state_key filtering
+			// happens in Go since the SQL doesn't support state_key filtering,
+			// but non-member types are few so this is fine.
+			nonMemberSet[evType] = true
+		}
+	}
+	for evType := range nonMemberSet {
+		nonMemberTypes = append(nonMemberTypes, evType)
+	}
+	slices.Sort(nonMemberTypes)
+	return nonMemberTypes, needAllMembers, memberKeys
 }
 
 // stateKeyMatchesInclude checks if an event's type+state_key matches any

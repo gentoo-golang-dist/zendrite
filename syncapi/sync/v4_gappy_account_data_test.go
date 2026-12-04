@@ -93,6 +93,7 @@ func TestProcessAccountDataExtension_RoomReenteringAfterGap_StillDeliversAccount
 
 	// Both rooms must record how far they were actually served, or the gap
 	// reopens on the next response.
+	require.NoError(t, rp.persistRoomState(ctx, connState))
 	for _, roomID := range []string{roomSteady, roomGappy} {
 		key := streamKey(roomID, accountDataStream)
 		require.Contains(t, db.writes, key, "every relevant room records its delivered position")
@@ -163,6 +164,7 @@ func TestProcessAccountDataExtension_GlobalOnFirstEnable(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{"m.direct": "{}", deletedSincePos: "{}"}, sent,
 		"all global account data, without what was deleted before pos, but with what was deleted since")
+	require.NoError(t, rp.persistRoomState(context.Background(), connState))
 	key := streamKey(globalAccountDataScope, accountDataStream)
 	require.Contains(t, db.writes, key, "the connection records that it sent global account data")
 

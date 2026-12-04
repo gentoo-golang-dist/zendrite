@@ -153,6 +153,42 @@ ORDER BY added_at, state_key
 LIMIT 5
 `
 
+// selectCurrentStateForRoomsSQL is selectCurrentStateSQL, without excluded
+// events, for many rooms in one round trip.
+const selectCurrentStateForRoomsSQL = "" +
+	"SELECT room_id, headered_event_json FROM syncapi_current_room_state WHERE room_id = ANY($1)" +
+	" AND ( $2::text[] IS NULL OR     sender  = ANY($2)  )" +
+	" AND ( $3::text[] IS NULL OR NOT(sender  = ANY($3)) )" +
+	" AND ( $4::text[] IS NULL OR     type LIKE ANY($4)  )" +
+	" AND ( $5::text[] IS NULL OR NOT(type LIKE ANY($5)) )" +
+	" AND ( $6::bool IS NULL   OR     contains_url = $6  )"
+
+// selectStateEventsForRoomsSQL is selectStateEventSQL for many slots, across
+// rooms, in one round trip.
+const selectStateEventsForRoomsSQL = "" +
+	"SELECT room_id, type, state_key, headered_event_json FROM syncapi_current_room_state" +
+	" WHERE (room_id, type, state_key) IN (SELECT * FROM unnest($1::text[], $2::text[], $3::text[]))"
+
+// selectRoomHeroesForRoomsSQL is selectRoomHeroes for many rooms in one round
+// trip, each room's heroes in the order selectRoomHeroes returns them.
+const selectRoomHeroesForRoomsSQL = `
+SELECT r.room_id, h.state_key FROM unnest($1::text[]) AS r(room_id)
+CROSS JOIN LATERAL (
+	SELECT state_key, added_at FROM syncapi_current_room_state
+	WHERE type = 'm.room.member' AND room_id = r.room_id AND membership = ANY($2) AND state_key != $3
+	ORDER BY added_at, state_key
+	LIMIT 5
+) h
+ORDER BY r.room_id, h.added_at, h.state_key
+`
+
+// selectMembershipCountsForRoomsSQL is selectMembershipCount for many rooms
+// and memberships in one round trip.
+const selectMembershipCountsForRoomsSQL = "" +
+	"SELECT room_id, membership, count(*) FROM syncapi_current_room_state" +
+	" WHERE type = 'm.room.member' AND room_id = ANY($1) AND membership = ANY($2)" +
+	" GROUP BY room_id, membership"
+
 type currentRoomStateStatements struct {
 	upsertRoomStateStmt                *sql.Stmt
 	upsertRoomStatesStmt               *sql.Stmt
@@ -173,6 +209,10 @@ type currentRoomStateStatements struct {
 	selectSharedUsersStmt              *sql.Stmt
 	selectMembershipCountStmt          *sql.Stmt
 	selectRoomHeroesStmt               *sql.Stmt
+	selectCurrentStateForRoomsStmt     *sql.Stmt
+	selectStateEventsForRoomsStmt      *sql.Stmt
+	selectRoomHeroesForRoomsStmt       *sql.Stmt
+	selectMembershipCountsForRoomsStmt *sql.Stmt
 }
 
 func NewPostgresCurrentRoomStateTable(db *sql.DB) (tables.CurrentRoomState, error) {
@@ -212,6 +252,10 @@ func NewPostgresCurrentRoomStateTable(db *sql.DB) (tables.CurrentRoomState, erro
 		{&s.selectSharedUsersStmt, selectSharedUsersSQL},
 		{&s.selectMembershipCountStmt, selectMembershipCount},
 		{&s.selectRoomHeroesStmt, selectRoomHeroes},
+		{&s.selectCurrentStateForRoomsStmt, selectCurrentStateForRoomsSQL},
+		{&s.selectStateEventsForRoomsStmt, selectStateEventsForRoomsSQL},
+		{&s.selectRoomHeroesForRoomsStmt, selectRoomHeroesForRoomsSQL},
+		{&s.selectMembershipCountsForRoomsStmt, selectMembershipCountsForRoomsSQL},
 	}.Prepare(db)
 }
 
@@ -698,4 +742,139 @@ func (s *currentRoomStateStatements) SelectRoomIDs(ctx context.Context, txn *sql
 		roomIDs = append(roomIDs, roomID)
 	}
 	return roomIDs, rows.Err()
+}
+
+func (s *currentRoomStateStatements) SelectCurrentStateForRooms(
+	ctx context.Context, txn *sql.Tx, roomIDs []string,
+	stateFilter *synctypes.StateFilter,
+) (map[string][]*rstypes.HeaderedEvent, error) {
+	result := make(map[string][]*rstypes.HeaderedEvent, len(roomIDs))
+	if len(roomIDs) == 0 {
+		return result, nil
+	}
+	senders, notSenders := getSendersStateFilterFilter(stateFilter)
+	// As in SelectCurrentState.
+	if stateFilter.LazyLoadMembers && !stateFilter.IncludeRedundantMembers {
+		notTypes := &[]string{spec.MRoomMember}
+		if stateFilter.NotTypes != nil {
+			*stateFilter.NotTypes = append(*stateFilter.NotTypes, spec.MRoomMember)
+		} else {
+			stateFilter.NotTypes = notTypes
+		}
+	}
+	rows, err := sqlutil.TxStmt(txn, s.selectCurrentStateForRoomsStmt).QueryContext(ctx, roomIDs,
+		senders,
+		notSenders,
+		filterConvertTypeWildcardToSQL(stateFilter.Types),
+		filterConvertTypeWildcardToSQL(stateFilter.NotTypes),
+		stateFilter.ContainsURL,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer internal.CloseAndLogIfError(ctx, rows, "selectCurrentStateForRooms: rows.close() failed")
+	for rows.Next() {
+		var roomID string
+		var eventBytes []byte
+		if err = rows.Scan(&roomID, &eventBytes); err != nil {
+			return nil, err
+		}
+		var ev rstypes.HeaderedEvent
+		if err = json.Unmarshal(eventBytes, &ev); err != nil {
+			return nil, err
+		}
+		result[roomID] = append(result[roomID], &ev)
+	}
+	return result, rows.Err()
+}
+
+func (s *currentRoomStateStatements) SelectStateEventsForRooms(
+	ctx context.Context, txn *sql.Tx, keys []types.RoomStateKey,
+) (map[types.RoomStateKey]*rstypes.HeaderedEvent, error) {
+	result := make(map[types.RoomStateKey]*rstypes.HeaderedEvent, len(keys))
+	stmt := sqlutil.TxStmt(txn, s.selectStateEventsForRoomsStmt)
+	for chunk := range slices.Chunk(keys, upsertChunkSize) {
+		roomIDs := make([]string, len(chunk))
+		evTypes := make([]string, len(chunk))
+		stateKeys := make([]string, len(chunk))
+		for i, key := range chunk {
+			roomIDs[i], evTypes[i], stateKeys[i] = key.RoomID, key.EventType, key.StateKey
+		}
+		if err := func() error {
+			rows, err := stmt.QueryContext(ctx, roomIDs, evTypes, stateKeys)
+			if err != nil {
+				return err
+			}
+			defer internal.CloseAndLogIfError(ctx, rows, "selectStateEventsForRooms: rows.close() failed")
+			for rows.Next() {
+				var key types.RoomStateKey
+				var eventBytes []byte
+				if err = rows.Scan(&key.RoomID, &key.EventType, &key.StateKey, &eventBytes); err != nil {
+					return err
+				}
+				var ev rstypes.HeaderedEvent
+				if err = json.Unmarshal(eventBytes, &ev); err != nil {
+					return err
+				}
+				result[key] = &ev
+			}
+			return rows.Err()
+		}(); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+func (s *currentRoomStateStatements) SelectRoomHeroesForRooms(
+	ctx context.Context, txn *sql.Tx, roomIDs []string, excludeUserID string, memberships []string,
+) (map[string][]string, error) {
+	result := make(map[string][]string, len(roomIDs))
+	if len(roomIDs) == 0 {
+		return result, nil
+	}
+	rows, err := sqlutil.TxStmt(txn, s.selectRoomHeroesForRoomsStmt).QueryContext(ctx, roomIDs, memberships, excludeUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer internal.CloseAndLogIfError(ctx, rows, "selectRoomHeroesForRooms: rows.close() failed")
+	for rows.Next() {
+		var roomID, stateKey string
+		if err = rows.Scan(&roomID, &stateKey); err != nil {
+			return nil, err
+		}
+		result[roomID] = append(result[roomID], stateKey)
+	}
+	return result, rows.Err()
+}
+
+func (s *currentRoomStateStatements) SelectMembershipCountsForRooms(
+	ctx context.Context, txn *sql.Tx, roomIDs, memberships []string,
+) (map[string]map[string]int, error) {
+	result := make(map[string]map[string]int, len(roomIDs))
+	if len(roomIDs) == 0 {
+		return result, nil
+	}
+	rows, err := sqlutil.TxStmt(txn, s.selectMembershipCountsForRoomsStmt).QueryContext(ctx, roomIDs, memberships)
+	if err != nil {
+		return nil, err
+	}
+	defer internal.CloseAndLogIfError(ctx, rows, "selectMembershipCountsForRooms: rows.close() failed")
+	return scanMembershipCounts(rows, result)
+}
+
+// scanMembershipCounts reads (room_id, membership, count) rows into counts.
+func scanMembershipCounts(rows *sql.Rows, counts map[string]map[string]int) (map[string]map[string]int, error) {
+	for rows.Next() {
+		var roomID, membership string
+		var count int
+		if err := rows.Scan(&roomID, &membership, &count); err != nil {
+			return nil, err
+		}
+		if counts[roomID] == nil {
+			counts[roomID] = make(map[string]int, 2)
+		}
+		counts[roomID][membership] = count
+	}
+	return counts, rows.Err()
 }

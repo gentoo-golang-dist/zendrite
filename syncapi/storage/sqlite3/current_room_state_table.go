@@ -664,3 +664,77 @@ func (s *currentRoomStateStatements) SelectRoomIDs(ctx context.Context, txn *sql
 	}
 	return roomIDs, rows.Err()
 }
+
+// The batched lookups below run the single-room ones in a loop: SQLite runs
+// in process, so a round trip costs next to nothing.
+
+func (s *currentRoomStateStatements) SelectCurrentStateForRooms(
+	ctx context.Context, txn *sql.Tx, roomIDs []string,
+	stateFilter *synctypes.StateFilter,
+) (map[string][]*rstypes.HeaderedEvent, error) {
+	result := make(map[string][]*rstypes.HeaderedEvent, len(roomIDs))
+	for _, roomID := range roomIDs {
+		events, err := s.SelectCurrentState(ctx, txn, roomID, stateFilter, nil)
+		if err != nil {
+			return nil, err
+		}
+		if len(events) > 0 {
+			result[roomID] = events
+		}
+	}
+	return result, nil
+}
+
+func (s *currentRoomStateStatements) SelectStateEventsForRooms(
+	ctx context.Context, txn *sql.Tx, keys []types.RoomStateKey,
+) (map[types.RoomStateKey]*rstypes.HeaderedEvent, error) {
+	result := make(map[types.RoomStateKey]*rstypes.HeaderedEvent, len(keys))
+	for _, key := range keys {
+		ev, err := s.SelectStateEvent(ctx, txn, key.RoomID, key.EventType, key.StateKey)
+		if err != nil {
+			return nil, err
+		}
+		if ev != nil {
+			result[key] = ev
+		}
+	}
+	return result, nil
+}
+
+func (s *currentRoomStateStatements) SelectRoomHeroesForRooms(
+	ctx context.Context, txn *sql.Tx, roomIDs []string, excludeUserID string, memberships []string,
+) (map[string][]string, error) {
+	result := make(map[string][]string, len(roomIDs))
+	for _, roomID := range roomIDs {
+		heroes, err := s.SelectRoomHeroes(ctx, txn, roomID, excludeUserID, memberships)
+		if err != nil {
+			return nil, err
+		}
+		if len(heroes) > 0 {
+			result[roomID] = heroes
+		}
+	}
+	return result, nil
+}
+
+func (s *currentRoomStateStatements) SelectMembershipCountsForRooms(
+	ctx context.Context, txn *sql.Tx, roomIDs, memberships []string,
+) (map[string]map[string]int, error) {
+	result := make(map[string]map[string]int, len(roomIDs))
+	for _, roomID := range roomIDs {
+		for _, membership := range memberships {
+			count, err := s.SelectMembershipCount(ctx, txn, roomID, membership)
+			if err != nil {
+				return nil, err
+			}
+			if count == 0 {
+				continue
+			}
+			if result[roomID] == nil {
+				result[roomID] = make(map[string]int, len(memberships))
+			}
+			result[roomID][membership] = count
+		}
+	}
+	return result, nil
+}

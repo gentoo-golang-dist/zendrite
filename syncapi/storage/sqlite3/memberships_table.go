@@ -182,3 +182,48 @@ func (s *membershipsStatements) SelectMemberships(
 	}
 	return eventIDs, rows.Err()
 }
+
+// SelectMembershipCountsForRooms runs SelectMembershipCount in a loop: SQLite
+// runs in process, so a round trip costs next to nothing.
+func (s *membershipsStatements) SelectMembershipCountsForRooms(
+	ctx context.Context, txn *sql.Tx, roomIDs, memberships []string, pos types.StreamPosition,
+) (map[string]map[string]int, error) {
+	result := make(map[string]map[string]int, len(roomIDs))
+	for _, roomID := range roomIDs {
+		for _, membership := range memberships {
+			count, err := s.SelectMembershipCount(ctx, txn, roomID, membership, pos)
+			if err != nil {
+				return nil, err
+			}
+			if count == 0 {
+				continue
+			}
+			if result[roomID] == nil {
+				result[roomID] = make(map[string]int, len(memberships))
+			}
+			result[roomID][membership] = count
+		}
+	}
+	return result, nil
+}
+
+// SelectMembershipsForUser runs the single-room lookup in a loop, like
+// SelectMembershipCountsForRooms.
+func (s *membershipsStatements) SelectMembershipsForUser(
+	ctx context.Context, txn *sql.Tx, userID string, roomIDs []string, positions []int64,
+) (map[string]types.MembershipAt, error) {
+	result := make(map[string]types.MembershipAt, len(roomIDs))
+	stmt := sqlutil.TxStmt(txn, s.selectMembershipForUserStmt)
+	for i, roomID := range roomIDs {
+		var at types.MembershipAt
+		err := stmt.QueryRowContext(ctx, roomID, userID, positions[i]).Scan(&at.Membership, &at.TopologicalPos)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		result[roomID] = at
+	}
+	return result, nil
+}

@@ -168,6 +168,19 @@ type CurrentRoomState interface {
 
 	SelectRoomHeroes(ctx context.Context, txn *sql.Tx, roomID, excludeUserID string, memberships []string) ([]string, error)
 	SelectMembershipCount(ctx context.Context, txn *sql.Tx, roomID, membership string) (int, error)
+
+	// SelectStateEventsForRooms is SelectStateEvent for many slots, across
+	// rooms. Slots with no current state are absent from the result.
+	SelectStateEventsForRooms(ctx context.Context, txn *sql.Tx, keys []types.RoomStateKey) (map[types.RoomStateKey]*rstypes.HeaderedEvent, error)
+	// SelectCurrentStateForRooms is SelectCurrentState, without excluded
+	// events, for many rooms, keyed by room ID.
+	SelectCurrentStateForRooms(ctx context.Context, txn *sql.Tx, roomIDs []string, stateFilter *synctypes.StateFilter) (map[string][]*rstypes.HeaderedEvent, error)
+	// SelectRoomHeroesForRooms is SelectRoomHeroes for many rooms, keyed by
+	// room ID. Rooms without heroes are absent from the result.
+	SelectRoomHeroesForRooms(ctx context.Context, txn *sql.Tx, roomIDs []string, excludeUserID string, memberships []string) (map[string][]string, error)
+	// SelectMembershipCountsForRooms is SelectMembershipCount for many rooms
+	// and memberships, keyed by room ID and membership. Zero counts are absent.
+	SelectMembershipCountsForRooms(ctx context.Context, txn *sql.Tx, roomIDs, memberships []string) (map[string]map[string]int, error)
 }
 
 // BackwardsExtremities keeps track of backwards extremities for a room.
@@ -238,9 +251,15 @@ type Receipts interface {
 	// Per-connection receipt tracking for sliding sync (MSC4186)
 	SelectConnectionReceiptState(ctx context.Context, txn *sql.Tx, connectionKey int64, roomIDs []string) (*types.ConnectionReceiptState, error)
 	UpsertConnectionReceipt(ctx context.Context, txn *sql.Tx, connectionKey, connectionPosition int64, roomID, receiptType, userID, eventID, threadID string, timestamp spec.Timestamp) error
+	// UpsertConnectionReceipts is UpsertConnectionReceipt for many receipts,
+	// in as few statements as the backend allows. When two receipts share a
+	// room, type, user and thread, the later one wins.
+	UpsertConnectionReceipts(ctx context.Context, txn *sql.Tx, connectionKey, connectionPosition int64, receipts []types.OutputReceiptEvent) error
 	AcknowledgeConnectionReceipts(ctx context.Context, txn *sql.Tx, connectionKey, connectionPosition int64) error
 	DeleteConnectionReceipts(ctx context.Context, txn *sql.Tx, connectionKey int64) error
 	DeleteConnectionReceiptsForRoom(ctx context.Context, txn *sql.Tx, connectionKey int64, roomID string) error
+	// DeleteConnectionReceiptsForRooms is DeleteConnectionReceiptsForRoom for many rooms.
+	DeleteConnectionReceiptsForRooms(ctx context.Context, txn *sql.Tx, connectionKey int64, roomIDs []string) error
 }
 
 // StateUpsert is one current state row written by CurrentRoomState.UpsertRoomStates.
@@ -258,6 +277,13 @@ type Memberships interface {
 	UpsertMemberships(ctx context.Context, txn *sql.Tx, events []*rstypes.HeaderedEvent, streamPos, topologicalPos types.StreamPosition) error
 	SelectMembershipCount(ctx context.Context, txn *sql.Tx, roomID, membership string, pos types.StreamPosition) (count int, err error)
 	SelectMembershipForUser(ctx context.Context, txn *sql.Tx, roomID, userID string, pos int64) (membership string, topologicalPos int64, err error)
+	// SelectMembershipCountsForRooms is SelectMembershipCount for many rooms
+	// and memberships, keyed by room ID and membership. Zero counts are absent.
+	SelectMembershipCountsForRooms(ctx context.Context, txn *sql.Tx, roomIDs, memberships []string, pos types.StreamPosition) (map[string]map[string]int, error)
+	// SelectMembershipsForUser is SelectMembershipForUser for many rooms,
+	// each at the position at the same index. Rooms in which the user has no
+	// membership at that position are absent from the result.
+	SelectMembershipsForUser(ctx context.Context, txn *sql.Tx, userID string, roomIDs []string, positions []int64) (map[string]types.MembershipAt, error)
 	PurgeMemberships(ctx context.Context, txn *sql.Tx, roomID string) error
 	SelectMemberships(
 		ctx context.Context, txn *sql.Tx,

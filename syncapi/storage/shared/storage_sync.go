@@ -172,6 +172,95 @@ func (d *DatabaseTransaction) GetRoomSummary(ctx context.Context, roomID, userID
 	return summary, nil
 }
 
+// MembershipCounts is MembershipCount for many rooms and memberships, keyed
+// by room ID and membership. Zero counts are absent.
+func (d *DatabaseTransaction) MembershipCounts(ctx context.Context, roomIDs, memberships []string, pos types.StreamPosition) (map[string]map[string]int, error) {
+	return d.Memberships.SelectMembershipCountsForRooms(ctx, d.txn, roomIDs, memberships, pos)
+}
+
+// MembershipsForUser is SelectMembershipForUser for many rooms, each at the
+// position at the same index. Rooms in which the user has no membership at
+// that position are absent. Like SelectMembershipForUser, it reads outside the
+// snapshot.
+func (d *DatabaseTransaction) MembershipsForUser(ctx context.Context, userID string, roomIDs []string, positions []int64) (map[string]types.MembershipAt, error) {
+	return d.Memberships.SelectMembershipsForUser(ctx, nil, userID, roomIDs, positions)
+}
+
+// GetRoomSummaries is GetRoomSummary for many rooms, keyed by room ID, in a
+// fixed number of queries.
+func (d *DatabaseTransaction) GetRoomSummaries(ctx context.Context, roomIDs []string, userID string) (map[string]*types.Summary, error) {
+	counts, err := d.CurrentRoomState.SelectMembershipCountsForRooms(ctx, d.txn, roomIDs, []string{spec.Join, spec.Invite})
+	if err != nil {
+		return nil, err
+	}
+	filter := synctypes.DefaultStateFilter()
+	filter.Types = &[]string{spec.MRoomName, spec.MRoomCanonicalAlias}
+	named, err := d.CurrentRoomState.SelectCurrentStateForRooms(ctx, d.txn, roomIDs, &filter)
+	if err != nil {
+		return nil, err
+	}
+
+	summaries := make(map[string]*types.Summary, len(roomIDs))
+	var unnamed []string
+	for _, roomID := range roomIDs {
+		joinCount, inviteCount := counts[roomID][spec.Join], counts[roomID][spec.Invite]
+		summaries[roomID] = &types.Summary{Heroes: []string{}, JoinedMemberCount: &joinCount, InvitedMemberCount: &inviteCount}
+		if !hasRoomNameOrAlias(named[roomID]) {
+			unnamed = append(unnamed, roomID)
+		}
+	}
+	if len(unnamed) == 0 {
+		return summaries, nil
+	}
+
+	// As in GetRoomSummary: joined and invited members, else banned and left ones.
+	heroes, err := d.CurrentRoomState.SelectRoomHeroesForRooms(ctx, d.txn, unnamed, userID, []string{spec.Join, spec.Invite})
+	if err != nil {
+		return nil, err
+	}
+	var heroless []string
+	for _, roomID := range unnamed {
+		if len(heroes[roomID]) == 0 {
+			heroless = append(heroless, roomID)
+		}
+	}
+	if len(heroless) > 0 {
+		formerHeroes, formerErr := d.CurrentRoomState.SelectRoomHeroesForRooms(ctx, d.txn, heroless, userID, []string{spec.Leave, spec.Ban})
+		if formerErr != nil {
+			return nil, formerErr
+		}
+		for _, roomID := range heroless {
+			heroes[roomID] = formerHeroes[roomID]
+		}
+	}
+	for _, roomID := range unnamed {
+		summaries[roomID].Heroes = heroes[roomID]
+		if summaries[roomID].Heroes == nil {
+			summaries[roomID].Heroes = []string{}
+		}
+	}
+	return summaries, nil
+}
+
+// hasRoomNameOrAlias reports whether the m.room.name and
+// m.room.canonical_alias events give the room a name, which makes heroes
+// unnecessary.
+func hasRoomNameOrAlias(evs []*rstypes.HeaderedEvent) bool {
+	for _, ev := range evs {
+		switch ev.Type() {
+		case spec.MRoomName:
+			if gjson.GetBytes(ev.Content(), "name").Str != "" {
+				return true
+			}
+		case spec.MRoomCanonicalAlias:
+			if gjson.GetBytes(ev.Content(), "alias").Str != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (d *DatabaseTransaction) RecentEvents(ctx context.Context, roomIDs []string, r types.Range, eventFilter *synctypes.RoomEventFilter, chronologicalOrder bool, onlySyncEvents bool) (map[string]types.RecentEvents, error) {
 	return d.OutputEvents.SelectRecentEvents(ctx, d.txn, roomIDs, r, eventFilter, chronologicalOrder, onlySyncEvents)
 }
@@ -273,6 +362,22 @@ func (d *DatabaseTransaction) GetStateEventsForRoom(
 ) (stateEvents []*rstypes.HeaderedEvent, err error) {
 	stateEvents, err = d.CurrentRoomState.SelectCurrentState(ctx, d.txn, roomID, stateFilter, nil)
 	return
+}
+
+// GetStateEventsForRooms is GetStateEvent for many slots, across rooms.
+// Slots with no current state are absent.
+func (d *DatabaseTransaction) GetStateEventsForRooms(
+	ctx context.Context, keys []types.RoomStateKey,
+) (map[types.RoomStateKey]*rstypes.HeaderedEvent, error) {
+	return d.CurrentRoomState.SelectStateEventsForRooms(ctx, d.txn, keys)
+}
+
+// GetCurrentStateForRooms is GetStateEventsForRoom for many rooms, keyed by
+// room ID.
+func (d *DatabaseTransaction) GetCurrentStateForRooms(
+	ctx context.Context, roomIDs []string, stateFilter *synctypes.StateFilter,
+) (map[string][]*rstypes.HeaderedEvent, error) {
+	return d.CurrentRoomState.SelectCurrentStateForRooms(ctx, d.txn, roomIDs, stateFilter)
 }
 
 // GetAccountDataInRange returns all account data for a given user inserted or

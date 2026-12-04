@@ -9,10 +9,12 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"slices"
 
 	"codefloe.com/pat-s/zendrite/internal"
 	"codefloe.com/pat-s/zendrite/internal/sqlutil"
 	"codefloe.com/pat-s/zendrite/syncapi/storage/tables"
+	"codefloe.com/pat-s/zendrite/syncapi/types"
 )
 
 // SQL statements for connection management.
@@ -94,6 +96,17 @@ const upsertRoomConfigSQL = `
 	DO UPDATE SET timeline_limit = $3, required_state_id = $4
 `
 
+// upsertRoomConfigsSQL is upsertRoomConfigSQL for many rows in one round
+// trip. The rows must not share a room.
+const upsertRoomConfigsSQL = `
+	INSERT INTO syncapi_sliding_sync_connection_room_configs
+		(connection_position, room_id, timeline_limit, required_state_id)
+	SELECT $1, room_id, timeline_limit, required_state_id
+	FROM unnest($2::text[], $3::int[], $4::bigint[]) AS rows(room_id, timeline_limit, required_state_id)
+	ON CONFLICT (connection_position, room_id)
+	DO UPDATE SET timeline_limit = EXCLUDED.timeline_limit, required_state_id = EXCLUDED.required_state_id
+`
+
 const selectRoomConfigSQL = `
 	SELECT connection_position, room_id, timeline_limit, required_state_id
 	FROM syncapi_sliding_sync_connection_room_configs
@@ -134,6 +147,17 @@ const upsertConnectionStreamSQL = `
 	VALUES ($1, $2, $3, $4, $5)
 	ON CONFLICT (connection_position, room_id, stream)
 	DO UPDATE SET room_status = $4, last_token = $5
+`
+
+// upsertConnectionStreamsSQL is upsertConnectionStreamSQL for many rows in
+// one round trip. The rows must not share a room and stream.
+const upsertConnectionStreamsSQL = `
+	INSERT INTO syncapi_sliding_sync_connection_streams
+		(connection_position, room_id, stream, room_status, last_token)
+	SELECT $1, room_id, stream, room_status, last_token
+	FROM unnest($2::text[], $3::text[], $4::text[], $5::text[]) AS rows(room_id, stream, room_status, last_token)
+	ON CONFLICT (connection_position, room_id, stream)
+	DO UPDATE SET room_status = EXCLUDED.room_status, last_token = EXCLUDED.last_token
 `
 
 const selectConnectionStreamSQL = `
@@ -200,11 +224,13 @@ type slidingSyncStatements struct {
 	selectRequiredStateStmt               *sql.Stmt
 	selectRequiredStateByContentStmt      *sql.Stmt
 	upsertRoomConfigStmt                  *sql.Stmt
+	upsertRoomConfigsStmt                 *sql.Stmt
 	selectRoomConfigStmt                  *sql.Stmt
 	selectLatestRoomConfigStmt            *sql.Stmt
 	selectLatestRoomConfigsBatchStmt      *sql.Stmt
 	selectRoomConfigsByPositionStmt       *sql.Stmt
 	upsertConnectionStreamStmt            *sql.Stmt
+	upsertConnectionStreamsStmt           *sql.Stmt
 	selectConnectionStreamStmt            *sql.Stmt
 	selectLatestConnectionStreamStmt      *sql.Stmt
 	selectAllLatestConnectionStreamsStmt  *sql.Stmt
@@ -229,11 +255,13 @@ func NewPostgresSlidingSyncTable(db *sql.DB) (tables.SlidingSync, error) {
 		{&s.selectRequiredStateStmt, selectRequiredStateSQL},
 		{&s.selectRequiredStateByContentStmt, selectRequiredStateByContentSQL},
 		{&s.upsertRoomConfigStmt, upsertRoomConfigSQL},
+		{&s.upsertRoomConfigsStmt, upsertRoomConfigsSQL},
 		{&s.selectRoomConfigStmt, selectRoomConfigSQL},
 		{&s.selectLatestRoomConfigStmt, selectLatestRoomConfigSQL},
 		{&s.selectLatestRoomConfigsBatchStmt, selectLatestRoomConfigsBatchSQL},
 		{&s.selectRoomConfigsByPositionStmt, selectRoomConfigsByPositionSQL},
 		{&s.upsertConnectionStreamStmt, upsertConnectionStreamSQL},
+		{&s.upsertConnectionStreamsStmt, upsertConnectionStreamsSQL},
 		{&s.selectConnectionStreamStmt, selectConnectionStreamSQL},
 		{&s.selectLatestConnectionStreamStmt, selectLatestConnectionStreamSQL},
 		{&s.selectAllLatestConnectionStreamsStmt, selectAllLatestConnectionStreamsSQL},
@@ -386,6 +414,25 @@ func (s *slidingSyncStatements) UpsertRoomConfig(
 	return err
 }
 
+func (s *slidingSyncStatements) UpsertRoomConfigs(
+	ctx context.Context, txn *sql.Tx, connectionPosition int64, rows []types.SlidingSyncRoomConfigUpdate,
+) error {
+	rows = sqlutil.LastByKey(rows, func(r types.SlidingSyncRoomConfigUpdate) string { return r.RoomID })
+	stmt := sqlutil.TxStmt(txn, s.upsertRoomConfigsStmt)
+	for chunk := range slices.Chunk(rows, upsertChunkSize) {
+		roomIDs := make([]string, len(chunk))
+		timelineLimits := make([]int64, len(chunk))
+		requiredStateIDs := make([]int64, len(chunk))
+		for i, r := range chunk {
+			roomIDs[i], timelineLimits[i], requiredStateIDs[i] = r.RoomID, int64(r.TimelineLimit), r.RequiredStateID
+		}
+		if _, err := stmt.ExecContext(ctx, connectionPosition, roomIDs, timelineLimits, requiredStateIDs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *slidingSyncStatements) SelectRoomConfig(
 	ctx context.Context, txn *sql.Tx, connectionPosition int64, roomID string,
 ) (*tables.SlidingSyncRoomConfig, error) {
@@ -476,6 +523,26 @@ func (s *slidingSyncStatements) UpsertConnectionStream(
 	stmt := sqlutil.TxStmt(txn, s.upsertConnectionStreamStmt)
 	_, err := stmt.ExecContext(ctx, connectionPosition, roomID, stream, roomStatus, lastToken)
 	return err
+}
+
+func (s *slidingSyncStatements) UpsertConnectionStreams(
+	ctx context.Context, txn *sql.Tx, connectionPosition int64, rows []types.SlidingSyncStreamUpdate,
+) error {
+	rows = sqlutil.LastByKey(rows, func(r types.SlidingSyncStreamUpdate) [2]string { return [2]string{r.RoomID, r.Stream} })
+	stmt := sqlutil.TxStmt(txn, s.upsertConnectionStreamsStmt)
+	for chunk := range slices.Chunk(rows, upsertChunkSize) {
+		roomIDs := make([]string, len(chunk))
+		streams := make([]string, len(chunk))
+		statuses := make([]string, len(chunk))
+		tokens := make([]string, len(chunk))
+		for i, r := range chunk {
+			roomIDs[i], streams[i], statuses[i], tokens[i] = r.RoomID, r.Stream, r.RoomStatus, r.LastToken
+		}
+		if _, err := stmt.ExecContext(ctx, connectionPosition, roomIDs, streams, statuses, tokens); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *slidingSyncStatements) SelectConnectionStream(
