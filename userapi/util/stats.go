@@ -25,7 +25,7 @@ func getMemoryStats(p *phoneHomeStats) error {
 	newData := timestampToRUUsage{timestamp: time.Now().Unix(), usage: newUsage}
 	p.prevData = newData
 
-	usedCPUTime := (newUsage.Utime.Sec + newUsage.Stime.Sec) - (oldUsage.usage.Utime.Sec + oldUsage.usage.Stime.Sec)
+	usedCPUTime := cpuSeconds(newUsage) - cpuSeconds(oldUsage.usage)
 
 	if usedCPUTime == 0 || newData.timestamp == oldUsage.timestamp {
 		p.stats["cpu_average"] = 0
@@ -34,4 +34,10 @@ func getMemoryStats(p *phoneHomeStats) error {
 	}
 	p.stats["memory_rss"] = newUsage.Maxrss
 	return nil
+}
+
+// cpuSeconds returns the user and system CPU time in whole seconds.
+// TimevalToNsec returns int64 on every platform, unlike Timeval.Sec, which is int32 on 32-bit ARM.
+func cpuSeconds(usage syscall.Rusage) int64 {
+	return (syscall.TimevalToNsec(usage.Utime) / int64(time.Second)) + (syscall.TimevalToNsec(usage.Stime) / int64(time.Second))
 }

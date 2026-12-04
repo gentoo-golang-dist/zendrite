@@ -42,7 +42,7 @@ jobs:
             -e FLAG_LDFLAGS="-s -w -X codefloe.com/pat-s/zendrite/internal.version=${{ github.ref_name }}" \
             -e FLAG_TRIMPATH=true \
             -e FLAG_BUILDMODE=default \
-            -e TARGETS="linux/amd64 linux/arm64 linux/arm-7 darwin/amd64 darwin/arm64 windows/amd64" \
+            -e TARGETS="linux/amd64 linux/arm64 linux/arm-7 darwin/amd64 darwin/arm64 windows-10.0/amd64" \
             ghcr.io/techknowlogick/xgo:go-1.27.x .)
 
           docker cp . "$CONTAINER_ID:/source"
@@ -55,6 +55,18 @@ jobs:
           ls -la dist/
 
           docker rm "$CONTAINER_ID"
+
+          # xgo skips targets that fail to compile, so fail when any binary is missing
+          missing=0
+          for bin in linux-amd64 linux-arm64 linux-arm-7 darwin-10.12-amd64 darwin-10.12-arm64 windows-10.0-amd64.exe; do
+            if [ ! -f "dist/zendrite-$bin" ]; then
+              echo "::error::missing binary zendrite-$bin"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
 
       - name: Create archives
         run: |
