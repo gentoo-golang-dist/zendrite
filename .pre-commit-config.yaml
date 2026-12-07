@@ -30,7 +30,7 @@ repos:
       - id: hadolint
         exclude: ^build/(scripts|docker)/
   - repo: https://github.com/rbubley/mirrors-prettier
-    rev: v3.10.1
+    rev: v3.10.2
     hooks:
       - id: prettier
         # Vendored upstream jQuery build served by the login fallback; keep it
