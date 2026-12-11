@@ -47,6 +47,7 @@ These MSCs are qualified for HA:
 | `msc4263` | Each key query only reads the roomserver memberships, so it keeps no state of its own. |
 | `msc4293` | The redactions that a kick or ban asks for are roomserver writes to the global database, made by the owner that processes the kick or ban. |
 | `msc4370` | Each request reads the roomserver's latest events, so it keeps no state of its own. |
+| `msc4502` | Each request reads the roomserver memberships, so it keeps no state of its own. |
 | `msc4512` | Zendrite forwards every request under a claimed prefix to the application service and sends every `fed_proxy` request over federation, so it keeps no state of its own. |
 
 #### Delegated authentication with msc3861

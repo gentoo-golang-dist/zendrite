@@ -50,6 +50,7 @@ func TestHAStorageValidation(t *testing.T) {
 		{"redacting a user's events with a kick or ban", func(c *Zendrite) { c.MSCs.MSCs = []string{"msc4293"} }, false},
 		{"current forward extremities over federation", func(c *Zendrite) { c.MSCs.MSCs = []string{"msc4370"} }, false},
 		{"push rules for related events", func(c *Zendrite) { c.MSCs.MSCs = []string{"msc3664"} }, false},
+		{"targeted room member queries", func(c *Zendrite) { c.MSCs.MSCs = []string{"msc4502"} }, false},
 		{"application services serving a part of the APIs", func(c *Zendrite) { c.MSCs.MSCs = []string{"msc4512"} }, false},
 		{"specific errcodes for refused events", func(c *Zendrite) { c.MSCs.MSCs = []string{"msc3848"} }, false},
 		{"retention policy configuration", func(c *Zendrite) { c.MSCs.MSCs = []string{"msc1763"} }, false},
