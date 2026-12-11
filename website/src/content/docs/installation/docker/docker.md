@@ -12,6 +12,8 @@ Docker images are available from:
 - [Docker Hub](https://hub.docker.com/r/pats22/zendrite): `pats22/zendrite`
 - [Codefloe Registry](https://codefloe.com/pat-s/-/packages/container/zendrite): `codefloe.com/pat-s/zendrite`
 
+Releases are tagged with their version and `latest`, and every commit on `main` updates the `dev` tag.
+
 ## Preparations
 
 ### Generate a private key
