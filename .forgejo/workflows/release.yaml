@@ -68,6 +68,23 @@ jobs:
             exit 1
           fi
 
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # xgo has no FreeBSD toolchain, so build static binaries without CGO.
+      # nodynamic drops WebP's purego backend, which cannot build for FreeBSD without CGO.
+      - name: Build FreeBSD binaries
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=freebsd GOARCH="$arch" go build -tags nodynamic -trimpath \
+              -ldflags "-s -w -X codefloe.com/pat-s/zendrite/internal.version=${{ github.ref_name }}" \
+              -o "dist/zendrite-freebsd-$arch" ./cmd/zendrite
+          done
+          ls -la dist/
+
       - name: Create archives
         run: |
           cd dist

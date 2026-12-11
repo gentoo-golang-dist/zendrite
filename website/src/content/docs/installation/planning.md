@@ -23,7 +23,8 @@ Use **PostgreSQL for all production deployments**.
 ## Requirements
 
 Zendrite runs on Linux, macOS, and Windows Server.
-It should also run on BSD variants such as FreeBSD and OpenBSD.
+Each release ships binaries for FreeBSD on amd64 and arm64.
+It should also run on other BSD variants such as OpenBSD.
 Zendrite is untested on AIX, Solaris, Plan 9, and z/OS.
 
 The CPU, RAM, and disk space Zendrite needs vary considerably.
