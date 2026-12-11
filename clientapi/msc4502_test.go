@@ -295,13 +295,17 @@ func TestRoomIsJoinedMSC4502OAuth(t *testing.T) {
 				username = "oauth_admin"
 			case "plain":
 			default:
-				_ = json.NewEncoder(w).Encode(map[string]any{"active": false})
+				if err := json.NewEncoder(w).Encode(map[string]any{"active": false}); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+				}
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"active": true, "sub": username, "username": username, "scope": scope,
-			})
+			}); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
 		}))
 		t.Cleanup(provider.Close)
 

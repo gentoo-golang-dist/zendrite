@@ -95,11 +95,9 @@ func testSyncTimelineOrder(t *testing.T, dbType test.DBType) {
 		}
 		return out
 	}
-	filter := func(limit int) string {
-		b, err := json.Marshal(map[string]any{"room": map[string]any{"timeline": map[string]any{"limit": limit}}})
-		require.NoError(t, err)
-		return string(b)
-	}
+	filterJSON, err := json.Marshal(map[string]any{"room": map[string]any{"timeline": map[string]any{"limit": 5}}})
+	require.NoError(t, err)
+	filter := string(filterJSON)
 	inTimeline := func(eventID string) func(string) bool {
 		return func(res string) bool {
 			return slices.Contains(eventIDs(res, path, "timeline"), eventID)
@@ -108,21 +106,21 @@ func testSyncTimelineOrder(t *testing.T, dbType test.DBType) {
 
 	// The main branch arrives first.
 	r.send(append(slices.Clone(created), mainBranch...)...)
-	res := r.syncUntil(alice, map[string]string{"filter": filter(5)}, inTimeline(mainBranch[len(mainBranch)-1].EventID()))
+	res := r.syncUntil(alice, map[string]string{"filter": filter}, inTimeline(mainBranch[len(mainBranch)-1].EventID()))
 	since := gjson.Get(res, "next_batch").Str
 
 	// Then the late branch: the stream delivers it after the mainBranch one.
 	r.send(late...)
 
 	t.Run("incremental sync is in stream order", func(t *testing.T) {
-		res := r.syncUntil(alice, map[string]string{"filter": filter(5), "since": since}, inTimeline(late[len(late)-1].EventID()))
+		res := r.syncUntil(alice, map[string]string{"filter": filter, "since": since}, inTimeline(late[len(late)-1].EventID()))
 		assert.Equal(t, ids(late[15:]...), eventIDs(res, path, "timeline"))
 		assert.True(t, gjson.Get(res, path+".timeline.limited").Bool())
 	})
 
 	var prevBatch string
 	t.Run("initial sync is in topological order", func(t *testing.T) {
-		res := r.sync(map[string]string{"filter": filter(5)})
+		res := r.sync(map[string]string{"filter": filter})
 		assert.Equal(t, ids(mainBranch[25:]...), eventIDs(res, path, "timeline"),
 			"the latest events of the DAG, not those that arrived last")
 		assert.True(t, gjson.Get(res, path+".timeline.limited").Bool())
@@ -159,11 +157,11 @@ func testSyncTimelineOrder(t *testing.T, dbType test.DBType) {
 	})
 
 	t.Run("a newly joined room is in topological order", func(t *testing.T) {
-		res := r.syncAs(bob, http.StatusOK, map[string]string{"filter": filter(5)})
+		res := r.syncAs(bob, http.StatusOK, map[string]string{"filter": filter})
 		bobSince := gjson.Get(res, "next_batch").Str
 		join := room.CreateAndInsert(t, bob, spec.MRoomMember, map[string]any{"membership": spec.Join}, test.WithStateKey(bob.ID))
 		r.send(join)
-		res = r.syncUntil(bob, map[string]string{"filter": filter(5), "since": bobSince}, inTimeline(join.EventID()))
+		res = r.syncUntil(bob, map[string]string{"filter": filter, "since": bobSince}, inTimeline(join.EventID()))
 		assert.Equal(t, ids(append(slices.Clone(mainBranch[26:]), join)...), eventIDs(res, path, "timeline"))
 		assert.True(t, gjson.Get(res, path+".timeline.limited").Bool())
 	})

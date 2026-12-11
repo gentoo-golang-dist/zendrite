@@ -331,15 +331,15 @@ func TestThreadSubscriptionsSlidingSync(t *testing.T) {
 
 		// A change wakes a waiting sliding sync request.
 		done := make(chan gjson.Result, 1)
+		body := test.WithJSONBody(t, map[string]any{
+			"lists":      dummyLists,
+			"extensions": map[string]any{"io.element.msc4308.thread_subscriptions": enabled},
+		})
 		go func() {
-			body, _ := json.Marshal(map[string]any{
-				"lists":      dummyLists,
-				"extensions": map[string]any{"io.element.msc4308.thread_subscriptions": enabled},
-			})
 			w := httptest.NewRecorder()
 			env.routers.Client.ServeHTTP(w, test.NewRequest(t, "POST", "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync",
 				test.WithQueryParams(map[string]string{"access_token": env.devices[alice.ID].AccessToken, "timeout": "10000", "pos": latestPos}),
-				test.WithJSONBody(t, json.RawMessage(body))))
+				body))
 			done <- gjson.Parse(w.Body.String())
 		}()
 		time.Sleep(200 * time.Millisecond)

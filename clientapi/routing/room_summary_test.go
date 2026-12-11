@@ -540,8 +540,8 @@ func TestGetRoomSummary(t *testing.T) {
 			if resp.Code != tc.expectedCode {
 				t.Errorf("expected status %d, got %d", tc.expectedCode, resp.Code)
 				if resp.JSON != nil {
-					jsonBytes, _ := json.Marshal(resp.JSON)
-					t.Errorf("response: %s", string(jsonBytes))
+					jsonBytes, err := json.Marshal(resp.JSON)
+					t.Errorf("response: %s (marshal error: %v)", string(jsonBytes), err)
 				}
 				return
 			}

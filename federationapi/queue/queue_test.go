@@ -811,7 +811,8 @@ func TestQueueInteractsWithRealDatabasePDUAndEDU(t *testing.T) {
 		// NOTE : The server can be blacklisted before this, so manually inject the event
 		// into the database.
 		edu := mustCreateEDU(t)
-		ephemeralJSON, _ := json.Marshal(edu)
+		ephemeralJSON, err := json.Marshal(edu)
+		assert.NoError(t, err, "failed to marshal EDU")
 		nid, _ := db.StoreJSON(pc.Context(), string(ephemeralJSON))
 		err = db.AssociateEDUWithDestinations(pc.Context(), destinations, nid, edu.Type, nil)
 		assert.NoError(t, err, "failed to associate EDU with destinations")

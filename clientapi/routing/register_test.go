@@ -437,9 +437,13 @@ func Test_register(t *testing.T) {
 						// Respond with valid JSON or no JSON at all to test happy/error cases
 						switch response {
 						case "success":
-							_ = json.NewEncoder(w).Encode(recaptchaResponse{Success: true})
+							if err := json.NewEncoder(w).Encode(recaptchaResponse{Success: true}); err != nil {
+								http.Error(w, err.Error(), http.StatusInternalServerError)
+							}
 						case "notvalid":
-							_ = json.NewEncoder(w).Encode(recaptchaResponse{Success: false})
+							if err := json.NewEncoder(w).Encode(recaptchaResponse{Success: false}); err != nil {
+								http.Error(w, err.Error(), http.StatusInternalServerError)
+							}
 						default:
 						}
 					}))

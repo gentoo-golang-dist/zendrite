@@ -1933,12 +1933,16 @@ func Test3PID(t *testing.T) {
 					resp.Medium = "email"
 					resp.Address = "somerandom@address.com"
 				}
-				_ = json.NewEncoder(w).Encode(resp)
+				if err := json.NewEncoder(w).Encode(resp); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+				}
 			case "/_matrix/identity/v2/3pid/bind":
 				_, _ = w.Write([]byte(`{"medium":"email","address":"somerandom@address.com"}`))
 			case "/_matrix/identity/v2/validate/email/requestToken":
 				resp := threepid.SID{SID: "randomSID"}
-				_ = json.NewEncoder(w).Encode(resp)
+				if err := json.NewEncoder(w).Encode(resp); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+				}
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}

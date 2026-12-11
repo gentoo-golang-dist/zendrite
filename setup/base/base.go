@@ -116,11 +116,13 @@ func ConfigureAdminEndpoints(processContext *process.ProcessContext, routers htt
 	routers.ZendriteAdmin.HandleFunc("/monitor/health", func(w http.ResponseWriter, r *http.Request) {
 		if isDegraded, reasons := processContext.IsDegraded(); isDegraded {
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(struct {
+			if err := json.NewEncoder(w).Encode(struct {
 				Warnings []string `json:"warnings"`
 			}{
 				Warnings: reasons,
-			})
+			}); err != nil {
+				logrus.WithError(err).Warn("Failed to write the health response")
+			}
 			return
 		}
 		w.WriteHeader(http.StatusOK)

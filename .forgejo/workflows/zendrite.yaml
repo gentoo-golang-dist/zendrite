@@ -55,6 +55,10 @@ jobs:
           go-version-file: 'go.mod'
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
+        with:
+          # Pinned so a new release cannot fail CI before the pre-commit hook moves with it.
+          # renovate: datasource=github-releases depName=golangci/golangci-lint
+          version: v2.16.0
         env:
           CGO_ENABLED: 1
 
