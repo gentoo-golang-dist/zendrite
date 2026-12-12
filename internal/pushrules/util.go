@@ -9,14 +9,15 @@ import (
 
 // ActionsToTweaks converts a list of actions into a primary action
 // kind and a tweaks map. Returns a nil map if it would have been
-// empty.
+// empty. It ignores the historical dont_notify and coalesce actions
+// (MSC3987).
 func ActionsToTweaks(as []*Action) (ActionKind, map[string]any, error) {
 	var kind ActionKind
 	var tweaks map[string]any
 
 	for _, a := range as {
 		switch a.Kind {
-		case DontNotifyAction: // Ignored
+		case DontNotifyAction, CoalesceAction: // Ignored
 		case SetTweakAction:
 			if tweaks == nil {
 				tweaks = map[string]any{}
@@ -37,6 +38,18 @@ func ActionsToTweaks(as []*Action) (ActionKind, map[string]any, error) {
 	}
 
 	return kind, tweaks, nil
+}
+
+// StripHistoricalActions returns the actions without dont_notify and
+// coalesce, which MSC3987 says homeservers must ignore.
+func StripHistoricalActions(as []*Action) []*Action {
+	out := make([]*Action, 0, len(as))
+	for _, a := range as {
+		if a.Kind != DontNotifyAction && a.Kind != CoalesceAction {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // BoolTweakOr returns the named tweak as a boolean, and returns `def`

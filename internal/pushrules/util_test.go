@@ -18,6 +18,10 @@ func TestActionsToTweaks(t *testing.T) {
 		{"zero", []*Action{{}}, UnknownAction, nil},
 		{"onlyPrimary", []*Action{{Kind: NotifyAction}}, NotifyAction, nil},
 		{"onlyPrimaryDontNotify", []*Action{}, UnknownAction, nil},
+		{"dontNotifyIgnored", []*Action{{Kind: DontNotifyAction}}, UnknownAction, nil},
+		{"coalesceIgnored", []*Action{{Kind: CoalesceAction}}, UnknownAction, nil},
+		{"notifyWithCoalesce", []*Action{{Kind: NotifyAction}, {Kind: CoalesceAction}}, NotifyAction, nil},
+		{"notifyWithDontNotify", []*Action{{Kind: DontNotifyAction}, {Kind: NotifyAction}}, NotifyAction, nil},
 		{"onlyTweak", []*Action{{Kind: SetTweakAction, Tweak: HighlightTweak}}, UnknownAction, map[string]any{"highlight": true}},
 		{"highlightFalse", []*Action{{Kind: SetTweakAction, Tweak: HighlightTweak, Value: false}}, UnknownAction, map[string]any{"highlight": false}},
 		{"onlyTweakWithValue", []*Action{{Kind: SetTweakAction, Tweak: SoundTweak, Value: "default"}}, UnknownAction, map[string]any{"sound": "default"}},
@@ -166,5 +170,17 @@ func TestParseRoomMemberCountCondition(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStripHistoricalActions(t *testing.T) {
+	notify := &Action{Kind: NotifyAction}
+	sound := &Action{Kind: SetTweakAction, Tweak: SoundTweak, Value: "default"}
+	got := StripHistoricalActions([]*Action{{Kind: DontNotifyAction}, notify, {Kind: CoalesceAction}, sound})
+	if diff := cmp.Diff([]*Action{notify, sound}, got); diff != "" {
+		t.Errorf("StripHistoricalActions: +got -want:\n%s", diff)
+	}
+	if got := StripHistoricalActions([]*Action{{Kind: DontNotifyAction}}); got == nil || len(got) != 0 {
+		t.Errorf("StripHistoricalActions: got %v, want an empty, non-nil list", got)
 	}
 }

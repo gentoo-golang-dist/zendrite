@@ -71,18 +71,19 @@ const (
 	// NotifyAction indicates the clients should show a notification.
 	NotifyAction ActionKind = "notify"
 
-	// DontNotifyAction indicates the clients should not show a notification.
+	// DontNotifyAction is a historical action that does nothing.
+	// MSC3987 (spec v1.7) deprecated it: rules are still accepted with
+	// it, but evaluation ignores it.
 	DontNotifyAction ActionKind = "dont_notify"
 
-	// CoalesceAction tells the clients to show a notification, and
-	// tells both servers and clients that multiple events can be
-	// coalesced into a single notification. The behavior is
-	// implementation-specific.
+	// CoalesceAction is a historical action that MSC3987 (spec v1.7)
+	// removed. Rules are still accepted with it, but evaluation
+	// ignores it.
 	CoalesceAction ActionKind = "coalesce"
 
 	// SetTweakAction uses the Tweak and Value fields to add a
 	// tweak. Multiple SetTweakAction can be provided in a rule,
-	// combined with NotifyAction or CoalesceAction.
+	// combined with NotifyAction.
 	SetTweakAction ActionKind = "set_tweak"
 )
 

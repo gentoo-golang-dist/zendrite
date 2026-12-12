@@ -912,7 +912,8 @@ func (s *OutputRoomEventConsumer) notifyLocal(ctx context.Context, event *rstype
 }
 
 // evaluatePushRules fetches and evaluates the push rules of a local
-// user. Returns actions (including dont_notify).
+// user. Returns the actions without the historical dont_notify and
+// coalesce actions (MSC3987).
 func (s *OutputRoomEventConsumer) evaluatePushRules(ctx context.Context, event *rstypes.HeaderedEvent, mem *localMembership, roomSize int, thread eventThread, related *relatedEvents) ([]*pushrules.Action, error) {
 	user := ""
 	sender, err := s.rsAPI.QueryUserIDForSender(ctx, event.RoomID(), event.SenderID())
@@ -974,7 +975,7 @@ func (s *OutputRoomEventConsumer) evaluatePushRules(ctx context.Context, event *
 		"rule_id":   rule.RuleID,
 	}).Trace("Matched a push rule")
 
-	return rule.Actions, nil
+	return pushrules.StripHistoricalActions(rule.Actions), nil
 }
 
 // eventThread is the thread of an event, for the MSC4306 thread
