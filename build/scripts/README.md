@@ -15,3 +15,5 @@ Set `GOGC` to control garbage collection during linting if needed.
 
 Run `build/scripts/complement.sh <sqlite|postgres> [pr|full]` to run the Complement conformance tests as CI does; see the Complement page of the development docs.
 Run `build/scripts/sytest.sh <sqlite|postgres> [test file...]` to run the Sytest files CI runs, or others; see the Sytest page of the development docs.
+Run `build/scripts/accepted-mscs.sh [YYYY-MM]` to list the MSCs accepted in a month (default the previous one) that neither the MSC support page nor the client API conformance audit mentions yet.
+The monthly `Accepted MSCs` workflow runs it and opens an `Accepted MSCs: YYYY-MM` issue when it finds any.

@@ -413,6 +413,7 @@ Synapse ignores such receipts.
 | [MSC2432](https://github.com/matrix-org/matrix-spec-proposals/pull/2432) | Publishing room aliases | 1.2 | Implemented: new canonical and alternative aliases resolve locally or over federation. Retained aliases are not revalidated |
 | [MSC3083](https://github.com/matrix-org/matrix-spec-proposals/pull/3083) | Restricted rooms (space-based membership) | 1.2 | Implemented: joins distinguish uncheckable conditions (`M_UNABLE_TO_AUTHORISE_JOIN`) from a missing local authorising user (`M_UNABLE_TO_GRANT_JOIN`) |
 | [MSC2403](https://github.com/matrix-org/matrix-spec-proposals/pull/2403) | Knocking | 1.1 | Implemented: `/knock`, `make_knock` and `send_knock`, `rooms.knock` in `/sync`, and knocked rooms in sliding sync. `/leave` rescinds a knock. Zendrite also sends kicks and bans that end an invite or knock to the target's server when it is not in the room |
+| [MSC2870](https://github.com/matrix-org/matrix-spec-proposals/pull/2870) | Protect server ACLs from redaction | N/A (accepted) | Not applicable: the change only applies in a room version that includes it, and no room version does yet |
 | [MSC2367](https://github.com/matrix-org/matrix-spec-proposals/pull/2367) | Reasons in all membership events | 1.1 | Implemented: `/join`, `/leave`, `/invite`, `/kick`, `/ban`, `/unban`, and `/knock` accept `reason`. A leave through another server adds the reason to the `make_leave` template |
 | [MSC3820](https://github.com/matrix-org/matrix-spec-proposals/pull/3820) | Room version 11 | 1.8 | Implemented: includes the redaction changes of MSC2174 and MSC3821 |
 | [MSC3266](https://github.com/matrix-org/matrix-spec-proposals/pull/3266) | Room summary API | 1.15 | Implemented: `GET /_matrix/client/v1/room_summary/{roomIdOrAlias}`. Client and federation `/hierarchy` rooms include `room_version` and, for encrypted rooms, `encryption`. Summaries of remote rooms keep both fields when the remote server sends them |
@@ -1166,6 +1167,10 @@ Some spec MSCs need no server support beyond storing events, account data, media
 [MSC4095](https://github.com/matrix-org/matrix-spec-proposals/pull/4095) (bundled URL previews, accepted but not in a spec release) is client-only too.
 The sending client puts the preview data in the event content under `m.url_previews` (unstable `com.beeper.linkpreviews`), and receiving clients read it from there.
 `/preview_url` stays available for clients that ask the server instead.
+
+[MSC4278](https://github.com/matrix-org/matrix-spec-proposals/pull/4278) (media preview controls) and [MSC4409](https://github.com/matrix-org/matrix-spec-proposals/pull/4409) (thumbnails in encrypted rooms) are accepted but not in a spec release, and are client-only too.
+MSC4278 stores the preview settings as account data.
+MSC4409 has clients send their own thumbnails for encrypted media, which Zendrite cannot thumbnail.
 
 [MSC4402](https://github.com/matrix-org/matrix-spec-proposals/pull/4402) (consistent redirects for `.well-known` files, merged) asks clients to follow redirects for `/.well-known/matrix/client`, as servers already do for `/.well-known/matrix/server`.
 Zendrite's server discovery follows up to 10 redirects, only over https and with certificate validation, and stops at a URL it already visited.

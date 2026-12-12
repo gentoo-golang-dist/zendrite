@@ -1,0 +1,56 @@
+name: Accepted MSCs
+
+on:
+  schedule:
+    # 07:00 UTC on the first day of every month
+    - cron: '0 7 1 * *'
+  workflow_dispatch:
+    inputs:
+      month:
+        description: Month to check, as YYYY-MM (default the previous month)
+        required: false
+
+jobs:
+  check:
+    name: Check newly accepted MSCs
+    runs-on: ubuntu-latest
+    # renovate: datasource=docker depName=alpine
+    container: cr.codefloe.com/docker.io/library/alpine:3.25
+    steps:
+      - name: Install dependencies
+        run: apk add --no-cache curl jq nodejs
+
+      - uses: actions/checkout@v7
+
+      - name: Open an issue for accepted MSCs not in the docs
+        env:
+          ISSUE_TOKEN: ${{ secrets.ISSUE_TOKEN }}
+          MONTH: ${{ inputs.month }}
+          API_URL: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+        shell: sh
+        run: |
+          set -eu
+          month=${MONTH:-$(jq -rn 'now | gmtime | .[2] = 1 | .[1] -= 1 | mktime | strftime("%Y-%m")')}
+          build/scripts/accepted-mscs.sh "$month" > body.md
+
+          if [ ! -s body.md ]; then
+            echo "No newly accepted MSCs to triage for $month"
+            exit 0
+          fi
+          cat body.md
+
+          title="Accepted MSCs: $month"
+          number=$(curl -sSf "${API_URL}/issues?state=all&type=issues&q=$(printf '%s' "$title" | jq -sRr @uri)" \
+            -H "Authorization: token $ISSUE_TOKEN" |
+            jq -r --arg title "$title" '[.[] | select(.title == $title)] | first | .number // empty')
+          data=$(jq -n --arg title "$title" --rawfile body body.md '{title: $title, body: $body}')
+
+          if [ -n "$number" ]; then
+            echo "Updating issue #$number"
+            curl -sSf -o /dev/null -X PATCH "${API_URL}/issues/${number}" \
+              -H "Authorization: token $ISSUE_TOKEN" -H "Content-Type: application/json" -d "$data"
+          else
+            echo "Creating issue"
+            curl -sSf -o /dev/null -X POST "${API_URL}/issues" \
+              -H "Authorization: token $ISSUE_TOKEN" -H "Content-Type: application/json" -d "$data"
+          fi
