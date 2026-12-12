@@ -23,6 +23,7 @@ func mustCreateInviteTable(t *testing.T, dbType test.DBType) (tables.Invites, fu
 		ConnectionString: config.DataSource(connStr),
 	}, sqlutil.NewExclusiveWriter())
 	assert.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	var tab tables.Invites
 	switch dbType {
 	case test.DBTypePostgres:

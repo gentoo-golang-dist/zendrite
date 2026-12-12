@@ -62,8 +62,9 @@ SUFFIX="_${RUN_ID}"
 HS_IMAGE="zendrite-complement-${BACKEND}:${RUN_ID}"
 RUNNER_IMAGE="zendrite-complement-runner:${COMPLEMENT_REF:0:12}"
 
+GATE_BIN=""
 log() { echo "[complement] $*"; }
-gate() { go run ./test/complement/gate "$@"; }
+gate() { "${GATE_BIN}" "$@"; }
 
 # Remove what this run left behind: Complement cleans up after each package,
 # but not when the job is cancelled half way.
@@ -72,6 +73,7 @@ cleanup() {
   docker network ls --filter label=complement_pkg --format "${OWN_FORMAT}" | own | xargs -r docker network rm >/dev/null 2>&1 || true
   docker images --filter label=complement_pkg --format "${OWN_FORMAT}" | own | xargs -r docker rmi -f >/dev/null 2>&1 || true
   docker rmi "${HS_IMAGE}" >/dev/null 2>&1 || true
+  [[ -n "${GATE_BIN}" ]] && rm -f "${GATE_BIN}" || true
 }
 OWN_FORMAT='{{.ID}} {{.Label "complement_pkg"}}'
 # own reads "<id> <namespace>" lines and prints the ids of this run's objects.
@@ -80,6 +82,8 @@ trap cleanup EXIT
 
 rm -rf "${ARTIFACTS}"
 mkdir -p "${ARTIFACTS}"
+GATE_BIN="$(mktemp "${TMPDIR:-/tmp}/zendrite-complement-gate.XXXXXX")"
+go build -o "${GATE_BIN}" ./test/complement/gate
 
 log "building ${HS_IMAGE} and ${RUNNER_IMAGE} (Complement ${COMPLEMENT_REF})"
 SECONDS=0

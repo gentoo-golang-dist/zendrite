@@ -20,9 +20,11 @@ import (
 )
 
 const (
-	mutualRoomsPageSize = 100
 	mutualRoomsTokenTTL = 15 * time.Minute
 )
+
+// MutualRoomsPageSize is the maximum number of room IDs returned per mutual_rooms page.
+var MutualRoomsPageSize = 100
 
 type mutualRoomsResponse struct {
 	Joined    []string `json:"joined"`
@@ -45,7 +47,7 @@ type mutualRoomsHandler struct {
 
 // Tokens are stateless and scoped to this API instance; restarting invalidates them.
 func newMutualRoomsHandler(rsAPI api.ClientRoomserverAPI) *mutualRoomsHandler {
-	return &mutualRoomsHandler{rsAPI: rsAPI, key: []byte(rand.Text()), pageSize: mutualRoomsPageSize}
+	return &mutualRoomsHandler{rsAPI: rsAPI, key: []byte(rand.Text()), pageSize: MutualRoomsPageSize}
 }
 
 func (h *mutualRoomsHandler) signature(payload string) []byte {

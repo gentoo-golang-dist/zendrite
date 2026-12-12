@@ -29,6 +29,7 @@ func TestProfileUpdatesTable(t *testing.T) {
 			ConnectionString: config.DataSource(connStr),
 		}, sqlutil.NewExclusiveWriter())
 		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
 		var tab tables.ProfileUpdates
 		switch dbType {
 		case test.DBTypePostgres:

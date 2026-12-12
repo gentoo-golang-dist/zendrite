@@ -51,7 +51,7 @@ func NewRistrettoCache(maxCost config.DataUnit, maxAge time.Duration, enableProm
 		NumCounters: int64((maxCost / 1024) * 10), //nolint:mnd // 10 counters per 1KB data, affects bloom filter size
 		BufferItems: 64,                           //nolint:mnd                           // recommended by the ristretto godocs as a sane buffer size value
 		MaxCost:     int64(maxCost),               // max cost is in bytes, as per the Zendrite config
-		Metrics:     true,
+		Metrics:     enablePrometheus,
 	})
 	if err != nil {
 		panic(err)

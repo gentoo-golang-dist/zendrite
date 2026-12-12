@@ -70,7 +70,9 @@ func Open(dbProperties *config.DatabaseOptions, writer Writer, options ...Connec
 		})
 		logger.Debug("Setting DB connection limits")
 		db.SetMaxOpenConns(dbProperties.MaxOpenConns())
-		db.SetMaxIdleConns(dbProperties.MaxIdleConns())
+		if maxIdle := dbProperties.MaxIdleConns(); maxIdle != 0 {
+			db.SetMaxIdleConns(maxIdle)
+		}
 		db.SetConnMaxLifetime(dbProperties.ConnMaxLifetime())
 
 		if !*skipSanityChecks {

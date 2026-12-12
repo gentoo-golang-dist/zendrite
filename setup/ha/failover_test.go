@@ -190,16 +190,13 @@ func TestUncertainFencingBlocksTakeover(t *testing.T) {
 	require.NoError(t, err)
 
 	// Termination is made a no-op so a pass completes without converging,
-	// which is uncertain fencing rather than a bare timeout.
-	//
-	// The budget only has to outlast one fence-and-count pass, which the
-	// sweep can never satisfy here. It is generous because a pass that does
-	// not finish in time reports "cannot prove" instead, and that would make
-	// this test flaky on a loaded runner rather than catch a regression.
+	// which is uncertain fencing rather than a bare timeout. Cancel the budget
+	// once a second pass begins so the first pass's remaining count is always
+	// observed without sleeping through a long wall-clock timeout.
 	require.NoError(t, held.PingContext(t.Context()))
 	budget, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	err = NewPostgresGate(dsn, cfg).sweep(budget, unterminable{conn}, successor, horizon)
+	err = NewPostgresGate(dsn, cfg).sweep(budget, &unterminable{Conn: conn, onSecondPass: cancel}, successor, horizon)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "backend(s) of a retired activation are still connected",
 		"the failure must report how many backends blocked promotion")
@@ -207,10 +204,18 @@ func TestUncertainFencingBlocksTakeover(t *testing.T) {
 
 // unterminable counts honestly but terminates nothing, modeling a backend the
 // promoter cannot stop.
-type unterminable struct{ *pgx.Conn }
+type unterminable struct {
+	*pgx.Conn
+	passes       int
+	onSecondPass func()
+}
 
-func (u unterminable) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+func (u *unterminable) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	if strings.Contains(sql, "pg_terminate_backend") {
+		u.passes++
+		if u.passes >= 2 && u.onSecondPass != nil {
+			u.onSecondPass()
+		}
 		return u.Conn.Query(ctx, "SELECT 1 WHERE false")
 	}
 	return u.Conn.Query(ctx, sql, args...)

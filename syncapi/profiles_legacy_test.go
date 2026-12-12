@@ -327,7 +327,7 @@ func TestProfilesLegacySyncLongPoll(t *testing.T) {
 		}
 		optedIn := make(chan result, 1)
 		notOptedIn := make(chan result, 1)
-		const plainTimeout = 3 * time.Second
+		const plainTimeout = time.Second
 		go func() {
 			res, took := env.syncWithTimeout(alice, since, filter, 20*time.Second)
 			optedIn <- result{res, took}
@@ -337,7 +337,7 @@ func TestProfilesLegacySyncLongPoll(t *testing.T) {
 			notOptedIn <- result{res, took}
 		}()
 		// Let both requests start waiting.
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond)
 		env.setProfile(bob, authtypes.Profile{DisplayName: "Bob 2"}, authtypes.ProfileFieldDisplayName)
 
 		got := <-optedIn

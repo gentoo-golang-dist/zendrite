@@ -83,6 +83,7 @@ func TestTimestampToEvent(t *testing.T) {
 		defer closeDB()
 		options := config.DatabaseOptions{ConnectionString: config.DataSource(connStr)}
 		cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+		t.Cleanup(cm.Close)
 		db, err := storage.NewSyncServerDatasource(t.Context(), cm, &options)
 		require.NoError(t, err)
 		sqlDB, _, err := cm.Connection(&options)
@@ -285,6 +286,7 @@ func prepareTimestampDB(t *testing.T, dbType test.DBType) storage.Database {
 	t.Cleanup(closeDB)
 	options := config.DatabaseOptions{ConnectionString: config.DataSource(connStr)}
 	cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+	t.Cleanup(cm.Close)
 	db, err := storage.NewSyncServerDatasource(t.Context(), cm, &options)
 	require.NoError(t, err)
 	return db

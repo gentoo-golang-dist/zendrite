@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -87,4 +88,40 @@ func TestMutualRoomsMalformedQuery(t *testing.T) {
 			require.Equal(t, http.StatusBadRequest, h.get(req, &userapi.Device{UserID: "@alice:test"}).Code)
 		})
 	}
+}
+
+type mutualRoomsStaticAPI struct {
+	api.ClientRoomserverAPI
+	rooms []spec.RoomID
+}
+
+func (a mutualRoomsStaticAPI) QueryRoomsForUser(_ context.Context, _ spec.UserID, _ string) ([]spec.RoomID, error) {
+	return a.rooms, nil
+}
+
+func TestMutualRoomsDefaultPageSize(t *testing.T) {
+	rooms := make([]spec.RoomID, 0, MutualRoomsPageSize+1)
+	for i := range MutualRoomsPageSize + 1 {
+		id, err := spec.NewRoomID(fmt.Sprintf("!room%03d:test", i))
+		require.NoError(t, err)
+		rooms = append(rooms, *id)
+	}
+	h := newMutualRoomsHandler(mutualRoomsStaticAPI{rooms: rooms})
+	device := &userapi.Device{UserID: "@alice:test"}
+
+	resp := h.get(httptest.NewRequest(http.MethodGet, "/?user_id=@bob:test", nil), device)
+	require.Equal(t, http.StatusOK, resp.Code)
+	page1, ok := resp.JSON.(mutualRoomsResponse)
+	require.True(t, ok)
+	require.Equal(t, MutualRoomsPageSize+1, page1.Count)
+	require.Len(t, page1.Joined, MutualRoomsPageSize)
+	require.NotEmpty(t, page1.NextBatch)
+
+	resp = h.get(httptest.NewRequest(http.MethodGet, "/?user_id=@bob:test&from="+url.QueryEscape(page1.NextBatch), nil), device)
+	require.Equal(t, http.StatusOK, resp.Code)
+	page2, ok := resp.JSON.(mutualRoomsResponse)
+	require.True(t, ok)
+	require.Equal(t, MutualRoomsPageSize+1, page2.Count)
+	require.Len(t, page2.Joined, 1)
+	require.Empty(t, page2.NextBatch)
 }

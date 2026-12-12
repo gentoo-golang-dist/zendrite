@@ -23,6 +23,7 @@ func mustCreateEventTypesTable(t *testing.T, dbType test.DBType) (tables.EventTy
 		ConnectionString: config.DataSource(connStr),
 	}, sqlutil.NewExclusiveWriter())
 	assert.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	var tab tables.EventTypes
 	switch dbType {
 	case test.DBTypePostgres:

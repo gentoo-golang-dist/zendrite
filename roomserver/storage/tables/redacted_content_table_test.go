@@ -27,6 +27,7 @@ func mustCreateRedactedContentTable(t *testing.T, dbType test.DBType) (tab table
 		ConnectionString: config.DataSource(connStr),
 	}, sqlutil.NewExclusiveWriter())
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	switch dbType {
 	case test.DBTypePostgres:
 		require.NoError(t, postgres.CreateRedactedContentTable(db))

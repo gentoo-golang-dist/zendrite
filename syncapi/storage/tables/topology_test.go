@@ -27,6 +27,7 @@ func newTopologyTable(t *testing.T, dbType test.DBType) (tables.Topology, *sql.D
 	if err != nil {
 		t.Fatalf("failed to open db: %s", err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
 
 	var tab tables.Topology
 	switch dbType {

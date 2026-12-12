@@ -28,6 +28,7 @@ func mustPresenceTable(t *testing.T, dbType test.DBType) (tables.Presence, func(
 	if err != nil {
 		t.Fatalf("failed to open db: %s", err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
 
 	var tab tables.Presence
 	switch dbType {

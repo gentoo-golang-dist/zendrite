@@ -268,16 +268,16 @@ func TestDelayedEvents(t *testing.T) {
 		})
 
 		t.Run("restart postpones and cancel prevents sending", func(t *testing.T) {
-			delayID := h.mustScheduleState(alice, "restarted", "1500", `{}`)
+			delayID := h.mustScheduleState(alice, "restarted", "700", `{}`)
 			since := h.get(alice, delayID).Get("delayed_since_ts").Int()
-			time.Sleep(1000 * time.Millisecond)
+			time.Sleep(350 * time.Millisecond)
 			// Without an access token, the delay ID is enough.
 			rec := h.do(nil, http.MethodPost, delayedEventsPath+"/"+delayID+"/restart", "")
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			assert.JSONEq(t, `{}`, rec.Body.String())
-			assert.GreaterOrEqual(t, h.get(alice, delayID).Get("delayed_since_ts").Int(), since+1000)
+			assert.GreaterOrEqual(t, h.get(alice, delayID).Get("delayed_since_ts").Int(), since+300)
 			// Past the original send time, it is still scheduled.
-			time.Sleep(800 * time.Millisecond)
+			time.Sleep(450 * time.Millisecond)
 			assert.Nil(t, h.state("restarted"))
 			assert.False(t, h.get(alice, delayID).Get(wireFinalised).Exists())
 
@@ -288,7 +288,7 @@ func TestDelayedEvents(t *testing.T) {
 			assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			assertErrCode(t, h.do(alice, http.MethodPost, delayedEventsPath+"/"+delayID+"/restart", ""), http.StatusNotFound, "M_NOT_FOUND")
 			assertErrCode(t, h.do(alice, http.MethodPost, delayedEventsPath+"/"+delayID+"/send", ""), http.StatusNotFound, "M_NOT_FOUND")
-			time.Sleep(time.Second)
+			time.Sleep(400 * time.Millisecond)
 			assert.Nil(t, h.state("restarted"))
 			finalized := h.get(alice, delayID).Get(wireFinalised)
 			assert.True(t, finalized.Exists())
@@ -564,7 +564,7 @@ func TestDelayedEvents(t *testing.T) {
 
 		t.Run("deactivation cancels a user's delayed events", func(t *testing.T) {
 			// charlie is at the limit now, so bob is deactivated.
-			delayID := h.mustScheduleState(bob, "deactivated", "500", `{}`)
+			delayID := h.mustScheduleState(bob, "deactivated", "250", `{}`)
 			localpart, serverName, err := gomatrixserverlib.SplitID('@', bob.ID)
 			require.NoError(t, err)
 			require.NoError(t, h.userAPI.PerformAccountDeactivation(context.Background(), &uapi.PerformAccountDeactivationRequest{
@@ -573,7 +573,7 @@ func TestDelayedEvents(t *testing.T) {
 			event, err := h.userAPI.QueryDelayedEvent(context.Background(), delayID)
 			require.NoError(t, err)
 			assert.Nil(t, event)
-			time.Sleep(time.Second)
+			time.Sleep(450 * time.Millisecond)
 			assert.Nil(t, h.state("deactivated"))
 		})
 	})

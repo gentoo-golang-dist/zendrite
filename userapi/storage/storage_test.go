@@ -42,8 +42,9 @@ var (
 )
 
 func mustCreateUserDatabase(t *testing.T, dbType test.DBType) (storage.UserDatabase, func()) {
-	connStr, close := test.PrepareDBConnectionString(t, dbType)
+	connStr, closeDB := test.PrepareDBConnectionString(t, dbType)
 	cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+	t.Cleanup(cm.Close)
 	db, err := storage.NewUserDatabase(context.Background(), cm, &config.DatabaseOptions{
 		ConnectionString: config.DataSource(connStr),
 	}, "localhost", bcrypt.MinCost, openIDLifetimeMS, loginTokenLifetime, "_server")
@@ -51,7 +52,8 @@ func mustCreateUserDatabase(t *testing.T, dbType test.DBType) (storage.UserDatab
 		t.Fatalf("NewUserDatabase returned %s", err)
 	}
 	return db, func() {
-		close()
+		cm.Close()
+		closeDB()
 	}
 }
 
@@ -878,7 +880,7 @@ func Test_ThreePID(t *testing.T) {
 		defer close()
 		threePID := util.RandomString(8)
 		medium := util.RandomString(8)
-		err = db.SaveThreePIDAssociation(ctx, threePID, aliceLocalpart, aliceDomain, medium)
+		err := db.SaveThreePIDAssociation(ctx, threePID, aliceLocalpart, aliceDomain, medium)
 		assert.NoError(t, err, "unable to save threepid association")
 
 		// Repeating an association for its owner is idempotent.
@@ -1393,6 +1395,7 @@ func TestUpdatePushRulesConcurrently(t *testing.T) {
 func openUserDatabase(t *testing.T, connStr string, options ...storage.Option) storage.UserDatabase {
 	t.Helper()
 	cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+	t.Cleanup(cm.Close)
 	db, err := storage.NewUserDatabase(ctx, cm, &config.DatabaseOptions{
 		ConnectionString: config.DataSource(connStr),
 	}, "localhost", bcrypt.MinCost, openIDLifetimeMS, loginTokenLifetime, "_server", options...)

@@ -35,6 +35,7 @@ func mustCreateAnnotationDependencies(t *testing.T, dbType test.DBType) (*annota
 		ConnectionString: config.DataSource(connStr),
 	}, sqlutil.NewExclusiveWriter())
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	tabs := &annotationTestTables{db: db}
 	switch dbType {
 	case test.DBTypePostgres:
@@ -142,28 +143,47 @@ func TestAnnotationsBackfill(t *testing.T) {
 		otherNID, err := deps.eventTypes.InsertEventTypeNID(ctx, nil, "m.room.message")
 		require.NoError(t, err)
 
-		store := func(eventID string, typeNID types.EventTypeNID, rejected bool, content string) {
-			t.Helper()
-			eventNID, _, err := deps.events.InsertEvent(ctx, nil, 1, typeNID, 1, eventID, nil, 1, rejected)
-			require.NoError(t, err)
-			eventJSON := fmt.Sprintf(`{"event_id":%q,"type":"m.reaction","sender":"@alice:test","content":%s}`, eventID, content)
-			require.NoError(t, deps.eventJSON.InsertEventJSON(ctx, nil, eventNID, []byte(eventJSON)))
-		}
-		annotation := func(key string) string {
-			return fmt.Sprintf(`{"m.relates_to":{"rel_type":"m.annotation","event_id":"$target","key":%q}}`, key)
-		}
-		store("$kept", reactionNID, false, annotation("kept"))
-		store("$rejected", reactionNID, true, annotation("rejected"))
-		// A redacted reaction has had its content removed.
-		store("$redacted", reactionNID, false, `{}`)
-		store("$reference", reactionNID, false, `{"m.relates_to":{"rel_type":"m.reference","event_id":"$target"}}`)
-		store("$nokey", reactionNID, false, `{"m.relates_to":{"rel_type":"m.annotation","event_id":"$target","key":1}}`)
-		store("$nul", reactionNID, false, `{"m.relates_to":{"rel_type":"m.annotation","event_id":"$target","key":"a\u0000b"}}`)
-		store("$message", otherNID, false, annotation("message"))
-		// More than one batch of reactions.
-		for i := range 1100 {
-			store(fmt.Sprintf("$many%d", i), reactionNID, false, annotation(fmt.Sprintf("many%d", i)))
-		}
+		err = sqlutil.WithTransaction(deps.db, func(txn *sql.Tx) error {
+			store := func(eventID string, typeNID types.EventTypeNID, rejected bool, content string) error {
+				eventNID, _, insErr := deps.events.InsertEvent(ctx, txn, 1, typeNID, 1, eventID, nil, 1, rejected)
+				if insErr != nil {
+					return insErr
+				}
+				eventJSON := fmt.Sprintf(`{"event_id":%q,"type":"m.reaction","sender":"@alice:test","content":%s}`, eventID, content)
+				return deps.eventJSON.InsertEventJSON(ctx, txn, eventNID, []byte(eventJSON))
+			}
+			annotation := func(key string) string {
+				return fmt.Sprintf(`{"m.relates_to":{"rel_type":"m.annotation","event_id":"$target","key":%q}}`, key)
+			}
+			for _, fn := range []func() error{
+				func() error { return store("$kept", reactionNID, false, annotation("kept")) },
+				func() error { return store("$rejected", reactionNID, true, annotation("rejected")) },
+				// A redacted reaction has had its content removed.
+				func() error { return store("$redacted", reactionNID, false, `{}`) },
+				func() error {
+					return store("$reference", reactionNID, false, `{"m.relates_to":{"rel_type":"m.reference","event_id":"$target"}}`)
+				},
+				func() error {
+					return store("$nokey", reactionNID, false, `{"m.relates_to":{"rel_type":"m.annotation","event_id":"$target","key":1}}`)
+				},
+				func() error {
+					return store("$nul", reactionNID, false, `{"m.relates_to":{"rel_type":"m.annotation","event_id":"$target","key":"a\u0000b"}}`)
+				},
+				func() error { return store("$message", otherNID, false, annotation("message")) },
+			} {
+				if stepErr := fn(); stepErr != nil {
+					return stepErr
+				}
+			}
+			// More than one batch of reactions.
+			for i := range 1100 {
+				if stepErr := store(fmt.Sprintf("$many%d", i), reactionNID, false, annotation(fmt.Sprintf("many%d", i))); stepErr != nil {
+					return stepErr
+				}
+			}
+			return nil
+		})
+		require.NoError(t, err)
 
 		tab := mustCreateAnnotationsTable(t, dbType, deps.db) //nolint:contextcheck
 		exists := func(key string) bool {

@@ -20,9 +20,11 @@ import (
 
 func mustCreateFederationDatabase(t *testing.T, dbType test.DBType) (storage.Database, func()) {
 	caches := caching.NewRistrettoCache(8*1024*1024, time.Hour, false)
+	t.Cleanup(caches.Close)
 	connStr, dbClose := test.PrepareDBConnectionString(t, dbType)
 	ctx := context.Background()
 	cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+	t.Cleanup(cm.Close)
 	db, err := storage.NewDatabase(ctx, cm, &config.DatabaseOptions{
 		ConnectionString: config.DataSource(connStr),
 	}, caches, func(server spec.ServerName) bool { return server == "localhost" })
@@ -30,6 +32,7 @@ func mustCreateFederationDatabase(t *testing.T, dbType test.DBType) (storage.Dat
 		t.Fatalf("NewDatabase returned %s", err)
 	}
 	return db, func() {
+		cm.Close()
 		dbClose()
 	}
 }

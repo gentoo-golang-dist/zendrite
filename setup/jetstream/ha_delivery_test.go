@@ -10,6 +10,7 @@ import (
 )
 
 func TestHADeliveryRecoversFromFrozenConsumer(t *testing.T) {
+	t.Parallel()
 	s := storageTestServer(t, "standalone", nil)
 	js := storageTestClient(t, s)
 	_, err := js.AddStream(&nats.StreamConfig{Name: "freeze", Subjects: []string{"freeze"}, Storage: nats.MemoryStorage})
@@ -37,6 +38,7 @@ func TestHADeliveryRecoversFromFrozenConsumer(t *testing.T) {
 }
 
 func TestHADeliveryKeepsLongHandlerAlive(t *testing.T) {
+	t.Parallel()
 	s := storageTestServer(t, "standalone", nil)
 	js := storageTestClient(t, s)
 	_, err := js.AddStream(&nats.StreamConfig{Name: "long", Subjects: []string{"long"}, Storage: nats.MemoryStorage})
@@ -61,6 +63,7 @@ func TestHADeliveryKeepsLongHandlerAlive(t *testing.T) {
 // must not stop the keepalive: the handler would otherwise lose its message to
 // redelivery while it is still processing it.
 func TestHADeliveryKeepAliveOutlastsALostReply(t *testing.T) {
+	t.Parallel()
 	s := storageTestServer(t, "standalone", nil)
 	js := storageTestClient(t, s)
 	_, err := js.AddStream(&nats.StreamConfig{Name: "lostprogress", Subjects: []string{"lostprogress"}, Storage: nats.MemoryStorage})

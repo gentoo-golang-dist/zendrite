@@ -30,6 +30,7 @@ func TestFoldEmailThreePIDs(t *testing.T) {
 		defer closeDB()
 		db, err := sqlutil.Open(&config.DatabaseOptions{ConnectionString: config.DataSource(connStr)}, nil)
 		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
 		switch dbType {
 		case test.DBTypePostgres:
 			_, err = postgres.NewPostgresThreePIDTable(ctx, db)

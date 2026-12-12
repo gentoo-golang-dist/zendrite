@@ -25,6 +25,7 @@ func mustCreateServerKeyDB(t *testing.T, dbType test.DBType) (tables.FederationS
 	if err != nil {
 		t.Fatalf("failed to open database: %s", err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
 	var tab tables.FederationServerSigningKeys
 	switch dbType {
 	case test.DBTypePostgres:

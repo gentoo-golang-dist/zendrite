@@ -22,6 +22,7 @@ func mustCreateStateSnapshotTable(t *testing.T, dbType test.DBType) (tab tables.
 		ConnectionString: config.DataSource(connStr),
 	}, sqlutil.NewExclusiveWriter())
 	assert.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	switch dbType {
 	case test.DBTypePostgres:
 		// for the PostgreSQL history visibility optimisation to work,

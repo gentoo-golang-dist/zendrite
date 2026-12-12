@@ -19,7 +19,7 @@ import (
 
 func storageTestServer(t *testing.T, name string, routes []*url.URL) *natsserver.Server {
 	t.Helper()
-	opts := &natsserver.Options{ServerName: name, Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(), NoSigs: true, NoLog: true, SyncAlways: true}
+	opts := &natsserver.Options{ServerName: name, Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(), NoSigs: true, NoLog: true}
 	if name != "standalone" {
 		opts.Cluster = natsserver.ClusterOpts{Name: "ha-storage-test", Host: "127.0.0.1", Port: -1}
 		opts.Routes = routes
@@ -46,6 +46,7 @@ func storageTestClient(t *testing.T, s *natsserver.Server) nats.JetStreamContext
 }
 
 func TestStreamUpdatePreservesNamespaceAndPendingData(t *testing.T) {
+	t.Parallel()
 	s := storageTestServer(t, "standalone", nil)
 	js := storageTestClient(t, s)
 	cfg := &config.JetStream{TopicPrefix: "custom_", Replicas: 1}
@@ -76,6 +77,7 @@ func TestStreamUpdatePreservesNamespaceAndPendingData(t *testing.T) {
 }
 
 func TestHAInsufficientReplicasDoesNotFallBack(t *testing.T) {
+	t.Parallel()
 	s := storageTestServer(t, "standalone", nil)
 	js := storageTestClient(t, s)
 	cfg := &config.JetStream{Matrix: &config.Global{HA: config.HA{Enabled: true}}, TopicPrefix: "ha_", Replicas: 3}
@@ -88,6 +90,7 @@ func TestHAInsufficientReplicasDoesNotFallBack(t *testing.T) {
 }
 
 func TestHAReplicationUpgradeAndBrokerFailover(t *testing.T) {
+	t.Parallel()
 	seed := storageTestServer(t, "node-0", nil)
 	route, err := url.Parse("nats://" + seed.ClusterAddr().String())
 	require.NoError(t, err)
@@ -141,6 +144,7 @@ func TestHAReplicationUpgradeAndBrokerFailover(t *testing.T) {
 }
 
 func TestSyncRecoveryWaitsForUnacknowledgedMessages(t *testing.T) {
+	t.Parallel()
 	s := storageTestServer(t, "standalone", nil)
 	js := storageTestClient(t, s)
 	cfg := &config.JetStream{TopicPrefix: "sync_"}
@@ -249,6 +253,7 @@ func TestReplicaReadinessUnderLoad(t *testing.T) {
 }
 
 func TestHAAllowsRoomWakeupConsumer(t *testing.T) {
+	t.Parallel()
 	seed := storageTestServer(t, "node-0", nil)
 	route, err := url.Parse("nats://" + seed.ClusterAddr().String())
 	require.NoError(t, err)

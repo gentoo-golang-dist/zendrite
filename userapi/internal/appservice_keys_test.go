@@ -65,6 +65,7 @@ func newAppserviceKeysAPI(t *testing.T, dbType test.DBType, url string) (*UserIn
 	t.Helper()
 	connStr, closeDB := test.PrepareDBConnectionString(t, dbType)
 	cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+	t.Cleanup(cm.Close)
 	db, err := storage.NewKeyDatabase(cm, &config.DatabaseOptions{ConnectionString: config.DataSource(connStr)})
 	require.NoError(t, err)
 	return &UserInternalAPI{

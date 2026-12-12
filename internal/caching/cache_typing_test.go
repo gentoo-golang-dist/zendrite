@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"codefloe.com/pat-s/zendrite/test"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestEDUCache(t *testing.T) {
@@ -65,9 +65,7 @@ func testGetTypingUsers(t *testing.T, tCache *EDUCache) {
 
 	for _, tt := range tests {
 		gotUsers := tCache.GetTypingUsers(tt.roomID)
-		if !test.UnsortedStringSliceEqual(gotUsers, tt.wantUsers) {
-			t.Errorf("TypingCache.GetTypingUsers(%s) = %v, want %v", tt.roomID, gotUsers, tt.wantUsers)
-		}
+		assert.ElementsMatch(t, tt.wantUsers, gotUsers, "TypingCache.GetTypingUsers(%s)", tt.roomID)
 	}
 }
 
@@ -88,8 +86,7 @@ func testRemoveUser(t *testing.T, tCache *EDUCache) {
 		length := len(tt.userIDs)
 		tCache.RemoveUser(tt.userIDs[length-1], tt.roomID)
 		expLeftUsers := tt.userIDs[:length-1]
-		if leftUsers := tCache.GetTypingUsers(tt.roomID); !test.UnsortedStringSliceEqual(leftUsers, expLeftUsers) {
-			t.Errorf("Response after removal is unexpected. Want = %s, got = %s", leftUsers, expLeftUsers)
-		}
+		leftUsers := tCache.GetTypingUsers(tt.roomID)
+		assert.ElementsMatch(t, expLeftUsers, leftUsers, "Response after removal is unexpected")
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"codefloe.com/pat-s/zendrite/setup/config"
 	"codefloe.com/pat-s/zendrite/setup/process"
 	"codefloe.com/pat-s/zendrite/test"
@@ -52,7 +54,7 @@ func CreateConfig(t *testing.T, dbType test.DBType) (*config.Zendrite, *process.
 			MaxIdleConnections:     2,  //nolint:mnd
 			ConnMaxLifetimeSeconds: 60, //nolint:mnd
 		}
-		applyTestOverrides(&cfg)
+		applyTestOverrides(t, &cfg)
 		return &cfg, ctx, func() {
 			ctx.ShutdownZendrite()
 			ctx.WaitForComponentsToFinish()
@@ -81,7 +83,7 @@ func CreateConfig(t *testing.T, dbType test.DBType) (*config.Zendrite, *process.
 		cfg.UserAPI.AccountDatabase.ConnectionString = config.DataSource(filepath.Join("file://", tempDir, "userapi.db"))
 		cfg.RelayAPI.Database.ConnectionString = config.DataSource(filepath.Join("file://", tempDir, "relayapi.db"))
 
-		applyTestOverrides(&cfg)
+		applyTestOverrides(t, &cfg)
 		return &cfg, ctx, func() {
 			ctx.ShutdownZendrite()
 			ctx.WaitForComponentsToFinish()
@@ -95,10 +97,17 @@ func CreateConfig(t *testing.T, dbType test.DBType) (*config.Zendrite, *process.
 // applyTestOverrides applies overrides that diverge from the production
 // defaults to keep tests deterministic. Called after the dbType-specific
 // cfg.Defaults() calls in CreateConfig.
-func applyTestOverrides(cfg *config.Zendrite) {
+func applyTestOverrides(t *testing.T, cfg *config.Zendrite) {
+	t.Helper()
 	// Disable automatic empty-room purging. Many tests have a local user
 	// leave a room and then continue to act in or observe it, which is
 	// incompatible with auto-purging. Tests that exercise the feature
 	// explicitly opt in by setting cfg.RoomServer.AutoPurgeMode.
 	cfg.RoomServer.AutoPurgeMode = config.AutoPurgeNever
+	cfg.UserAPI.BCryptCost = bcrypt.MinCost
+	cfg.FederationAPI.KeyPerspectives = nil
+	cfg.Global.JetStream.StoragePath = config.Path(t.TempDir())
+	mediaDir := config.Path(t.TempDir())
+	cfg.MediaAPI.BasePath = mediaDir //nolint:staticcheck // Clear deprecated fallback too so tests never write to ./media_store.
+	cfg.MediaAPI.Storage.Local.BasePath = mediaDir
 }

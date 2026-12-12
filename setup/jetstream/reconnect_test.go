@@ -17,6 +17,7 @@ import (
 )
 
 func TestHAReconnectDoesNotBootstrapStorage(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"active", "retired", "stopped"} {
 		t.Run(state, func(t *testing.T) {
 			server := storageTestServer(t, "standalone", nil)
@@ -51,6 +52,7 @@ func TestHAReconnectDoesNotBootstrapStorage(t *testing.T) {
 }
 
 func TestHAReconnectResumesDurableWorkWithOneBrokerDown(t *testing.T) {
+	t.Parallel()
 	seed := storageTestServer(t, "node-0", nil)
 	route, err := url.Parse("nats://" + seed.ClusterAddr().String())
 	require.NoError(t, err)

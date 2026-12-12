@@ -22,6 +22,7 @@ func mustCreateStateBlockTable(t *testing.T, dbType test.DBType) (tab tables.Sta
 		ConnectionString: config.DataSource(connStr),
 	}, sqlutil.NewExclusiveWriter())
 	assert.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	switch dbType {
 	case test.DBTypePostgres:
 		err = postgres.CreateStateBlockTable(db)

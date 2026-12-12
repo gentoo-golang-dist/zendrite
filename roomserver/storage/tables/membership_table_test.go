@@ -23,6 +23,7 @@ func mustCreateMembershipTable(t *testing.T, dbType test.DBType) (tab tables.Mem
 		ConnectionString: config.DataSource(connStr),
 	}, sqlutil.NewExclusiveWriter())
 	assert.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	switch dbType {
 	case test.DBTypePostgres:
 		err = postgres.CreateEventStateKeysTable(db)
@@ -163,6 +164,7 @@ func TestSelectKnownUsersInPublishedRooms(t *testing.T) {
 			ConnectionString: config.DataSource(connStr),
 		}, sqlutil.NewExclusiveWriter())
 		assert.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
 
 		var (
 			tab         tables.Membership

@@ -120,6 +120,7 @@ func TestWriteEventLargeState(t *testing.T) {
 		connStr, closeDB := test.PrepareDBConnectionString(t, dbType)
 		defer closeDB()
 		cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+		t.Cleanup(cm.Close)
 		db, err := storage.NewSyncServerDatasource(ctx, cm, &config.DatabaseOptions{ConnectionString: config.DataSource(connStr)})
 		if err != nil {
 			t.Fatalf("NewSyncServerDatasource: %s", err)

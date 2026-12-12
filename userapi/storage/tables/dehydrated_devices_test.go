@@ -24,6 +24,7 @@ func mustCreateDehydratedDevicesTable(t *testing.T, dbType test.DBType) (tab tab
 	if err != nil {
 		t.Fatalf("failed to open database: %s", err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
 	switch dbType {
 	case test.DBTypePostgres:
 		tab, err = postgres.NewPostgresDehydratedDevicesTable(db)

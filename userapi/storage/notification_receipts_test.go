@@ -74,6 +74,7 @@ func TestNotificationReceiptUpgradeAndRestart(t *testing.T) {
 		defer cleanup()
 		open := func() *shared.Database {
 			cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+			t.Cleanup(cm.Close)
 			store, err := storage.NewUserDatabase(t.Context(), cm, &config.DatabaseOptions{ConnectionString: config.DataSource(conn)}, "localhost", bcrypt.MinCost, openIDLifetimeMS, loginTokenLifetime, "_server")
 			require.NoError(t, err)
 			db, ok := store.(*shared.Database)

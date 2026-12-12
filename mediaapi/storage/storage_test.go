@@ -17,15 +17,19 @@ import (
 )
 
 func mustCreateDatabase(t *testing.T, dbType test.DBType) (storage.Database, func()) {
-	connStr, close := test.PrepareDBConnectionString(t, dbType)
+	connStr, closeDB := test.PrepareDBConnectionString(t, dbType)
 	cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+	t.Cleanup(cm.Close)
 	db, err := storage.NewMediaAPIDatasource(cm, &config.DatabaseOptions{
 		ConnectionString: config.DataSource(connStr),
 	})
 	if err != nil {
 		t.Fatalf("NewSyncServerDatasource returned %s", err)
 	}
-	return db, close
+	return db, func() {
+		cm.Close()
+		closeDB()
+	}
 }
 
 func TestMediaRepository(t *testing.T) {
@@ -253,6 +257,7 @@ func TestPendingMediaMigration(t *testing.T) {
 		defer close()
 		opts := &config.DatabaseOptions{ConnectionString: config.DataSource(connStr)}
 		cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+		t.Cleanup(cm.Close)
 		rawDB, _, err := cm.Connection(opts)
 		require.NoError(t, err)
 		_, err = rawDB.Exec(`CREATE TABLE mediaapi_media_repository (

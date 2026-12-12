@@ -10,7 +10,7 @@ import (
 	"codefloe.com/pat-s/gomatrixserverlib"
 	"codefloe.com/pat-s/gomatrixserverlib/spec"
 	"github.com/matrix-org/util"
-	"gotest.tools/v3/assert"
+	"github.com/stretchr/testify/assert"
 
 	rsapi "codefloe.com/pat-s/zendrite/roomserver/api"
 	"codefloe.com/pat-s/zendrite/roomserver/types"
@@ -148,10 +148,10 @@ func Test_OnIncomingStateTypeRequest(t *testing.T) {
 
 		jsonResp := OnIncomingStateTypeRequest(ctx, device, rsAPI, roomIDStr, eventType, stateKey, false)
 
-		assert.DeepEqual(t, jsonResp, util.JSONResponse{
+		assert.Equal(t, util.JSONResponse{
 			Code: http.StatusOK,
 			JSON: spec.RawJSON(`{"foo":"bar"}`),
-		})
+		}, jsonResp)
 	})
 
 	t.Run("user ID key translated to room key in pseudo ID rooms", func(t *testing.T) {
@@ -185,10 +185,10 @@ func Test_OnIncomingStateTypeRequest(t *testing.T) {
 
 		jsonResp := OnIncomingStateTypeRequest(ctx, device, rsAPI, roomIDStr, eventType, stateSenderUserID, false)
 
-		assert.DeepEqual(t, jsonResp, util.JSONResponse{
+		assert.Equal(t, util.JSONResponse{
 			Code: http.StatusOK,
 			JSON: spec.RawJSON(`{"foo":"bar"}`),
-		})
+		}, jsonResp)
 	})
 
 	t.Run("user ID key not translated to room key in non-pseudo ID rooms", func(t *testing.T) {
@@ -222,10 +222,10 @@ func Test_OnIncomingStateTypeRequest(t *testing.T) {
 
 		jsonResp := OnIncomingStateTypeRequest(ctx, device, rsAPI, roomIDStr, eventType, stateSenderUserID, false)
 
-		assert.DeepEqual(t, jsonResp, util.JSONResponse{
+		assert.Equal(t, util.JSONResponse{
 			Code: http.StatusOK,
 			JSON: spec.RawJSON(`{"foo":"bar"}`),
-		})
+		}, jsonResp)
 	})
 }
 

@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -32,6 +33,9 @@ var (
 var (
 	Quiet    = false
 	Required = os.Getenv("ZENDRITE_TEST_SKIP_NODB") == ""
+
+	createdDBsMu sync.Mutex
+	createdDBs   = make(map[string]bool)
 )
 
 func fatalErrorf(t *testing.T, format string, args ...any) {
@@ -140,11 +144,18 @@ func PrepareDBConnectionString(t *testing.T, dbType DBType) (connStr string, clo
 	}
 	hash := sha256.Sum256([]byte(wd))
 	dbName := fmt.Sprintf("zendrite_test_%s", hex.EncodeToString(hash[:16]))
-	if postgresDB == "" { // local server, use createdb
-		createLocalDB(t, dbName)
-	} else { // remote server, shell into the postgres user and CREATE DATABASE
-		createRemoteDB(t, dbName, user, connStr)
+	dbKey := connStr + "|" + dbName + "|" + postgresDB
+	createdDBsMu.Lock()
+	alreadyCreated := createdDBs[dbKey]
+	if !alreadyCreated {
+		if postgresDB == "" { // local server, use createdb
+			createLocalDB(t, dbName)
+		} else { // remote server, shell into the postgres user and CREATE DATABASE
+			createRemoteDB(t, dbName, user, connStr)
+		}
+		createdDBs[dbKey] = true
 	}
+	createdDBsMu.Unlock()
 	connStr += fmt.Sprintf(" dbname=%s", dbName)
 
 	return connStr, func() {

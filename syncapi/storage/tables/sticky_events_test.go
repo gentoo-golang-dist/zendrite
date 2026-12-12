@@ -24,6 +24,7 @@ func newStickyEventsTable(t *testing.T, dbType test.DBType) (tables.StickyEvents
 		ConnectionString: config.DataSource(connStr),
 	}, sqlutil.NewExclusiveWriter())
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 
 	var tab tables.StickyEvents
 	switch dbType {

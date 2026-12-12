@@ -2,6 +2,7 @@ package jetstream
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/nats-io/nats.go"
@@ -19,12 +20,30 @@ const manyConsumers = 1001
 // roomserver does for each active room.
 func addRoomConsumers(t *testing.T, js nats.JetStreamContext, stream string, n int) {
 	t.Helper()
-	for i := range n {
-		_, err := js.AddConsumer(stream, &nats.ConsumerConfig{
-			Durable: fmt.Sprintf("RoomInput%d", i), AckPolicy: nats.AckExplicitPolicy,
-			FilterSubject: fmt.Sprintf("%s.room%d", stream, i),
+	const workers = 16
+	jobs := make(chan int, workers*2)
+	errs := make(chan error, n)
+	var wg sync.WaitGroup
+	for range min(workers, max(1, n)) {
+		wg.Go(func() {
+			for i := range jobs {
+				if _, err := js.AddConsumer(stream, &nats.ConsumerConfig{
+					Durable: fmt.Sprintf("RoomInput%d", i), AckPolicy: nats.AckExplicitPolicy,
+					FilterSubject: fmt.Sprintf("%s.room%d", stream, i),
+				}); err != nil {
+					errs <- fmt.Errorf("consumer %d: %w", i, err)
+				}
+			}
 		})
-		require.NoError(t, err, "consumer %d", i)
+	}
+	for i := range n {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
 	}
 }
 
@@ -32,6 +51,7 @@ func addRoomConsumers(t *testing.T, js nats.JetStreamContext, stream string, n i
 // server applied the 1000 consumer default to every stream, so a server with
 // more active rooms could neither create rooms nor restart.
 func TestEmbeddedServerAllowsManyConsumers(t *testing.T) {
+	t.Parallel()
 	global := &config.Global{JetStream: config.JetStream{TopicPrefix: "Limit_", StoragePath: config.Path(t.TempDir()), NoLog: true}}
 	global.JetStream.Matrix = global
 	p := process.NewProcessContextWithParent(t.Context())
@@ -48,6 +68,7 @@ func TestEmbeddedServerAllowsManyConsumers(t *testing.T) {
 // consumer limit Zendrite cannot change: the streams must carry a limit of
 // their own, including streams created before they did.
 func TestStreamsAllowManyConsumers(t *testing.T) {
+	t.Parallel()
 	s := storageTestServer(t, "standalone", nil)
 	js := storageTestClient(t, s)
 	cfg := &config.JetStream{TopicPrefix: "limit_", Replicas: 1}

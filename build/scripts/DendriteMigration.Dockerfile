@@ -6,9 +6,10 @@ WORKDIR /src
 COPY . .
 
 ARG BINARY
-RUN go build -o /out/homeserver ./cmd/${BINARY} && \
-    go build -o /out/generate-config ./cmd/generate-config && \
-    go build -o /out/generate-keys ./cmd/generate-keys
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -o /out/ ./cmd/${BINARY} ./cmd/generate-config ./cmd/generate-keys && \
+    mv /out/${BINARY} /out/homeserver
 
 FROM debian:trixie-slim
 

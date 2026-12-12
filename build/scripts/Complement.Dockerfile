@@ -11,11 +11,14 @@ RUN mkdir /zendrite
 # Utilise Docker caching when downloading dependencies, this stops us needlessly
 # downloading dependencies every time.
 ARG CGO=1
+ARG BUILD_COVER=0
 RUN --mount=target=. \
     --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=${CGO} go build -tags nodynamic -o /zendrite ./cmd/generate-config ./cmd/generate-keys ./cmd/zendrite && \
-    CGO_ENABLED=${CGO} go build -tags nodynamic -cover -covermode=atomic -o /zendrite/zendrite-cover -coverpkg "codefloe.com/pat-s/zendrite/..." ./cmd/zendrite && \
+    if [ "${BUILD_COVER}" = "1" ]; then \
+      CGO_ENABLED=${CGO} go build -tags nodynamic -cover -covermode=atomic -o /zendrite/zendrite-cover -coverpkg "codefloe.com/pat-s/zendrite/..." ./cmd/zendrite; \
+    fi && \
     cp build/scripts/complement-cmd.sh /complement-cmd.sh
 
 WORKDIR /zendrite

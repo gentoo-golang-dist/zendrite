@@ -16,7 +16,8 @@ import (
 	"codefloe.com/pat-s/gomatrixserverlib/fclient"
 	"codefloe.com/pat-s/gomatrixserverlib/spec"
 	"github.com/matrix-org/util"
-	"gotest.tools/v3/assert"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"codefloe.com/pat-s/zendrite/internal/transactions"
 	rsapi "codefloe.com/pat-s/zendrite/roomserver/api"
@@ -295,7 +296,7 @@ func TestSendEventConcurrentTransactionRetries(t *testing.T) {
 		fmt.Sprintf(`{"type":"m.room.create","state_key":"","room_id":"%s","sender":"%s","content":{"creator":"%s","room_version":"10"}}`, roomID, userID, userID),
 		fmt.Sprintf(`{"type":"m.room.member","state_key":"%s","room_id":"%s","sender":"%s","content":{"membership":"join"}}`, userID, roomID, userID),
 	}, version)
-	assert.NilError(t, err)
+	require.NoError(t, err)
 	var arrived atomic.Int32
 	var inputs atomic.Int32
 	allArrived := make(chan struct{})

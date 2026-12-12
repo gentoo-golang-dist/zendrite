@@ -129,6 +129,7 @@ func replicaGauge(vec *prometheus.GaugeVec, stream, replica string) (float64, bo
 // The monitor reads a real cluster: a follower whose broker is gone is
 // exported as not current.
 func TestReplicaMonitorReadsCluster(t *testing.T) {
+	t.Parallel()
 	seed := storageTestServer(t, "node-0", nil)
 	route, err := url.Parse("nats://" + seed.ClusterAddr().String())
 	require.NoError(t, err)

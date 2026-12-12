@@ -19,13 +19,14 @@ WORKDIR /runtime
 # This script compiles Zendrite for us.
 RUN echo '\
     #!/bin/bash -eux \n\
-    if test -f "/runtime/zendrite" && test -f "/runtime/zendrite-cover"; then \n\
-    echo "Skipping compilation; binaries exist" \n\
-    exit 0 \n\
-    fi \n\
     cd /zendrite \n\
-    go build -tags nodynamic -v -o /runtime /zendrite/cmd/zendrite \n\
-    go build -tags nodynamic -cover -covermode=atomic -o /runtime/zendrite-cover -coverpkg "codefloe.com/pat-s/zendrite/..." /zendrite/cmd/zendrite \n\
+    if [ "${COVER}" -eq 1 ]; then \n\
+      test -f "/runtime/zendrite-cover" && exit 0 \n\
+      go build -tags nodynamic -cover -covermode=atomic -o /runtime/zendrite-cover -coverpkg "codefloe.com/pat-s/zendrite/..." /zendrite/cmd/zendrite \n\
+    else \n\
+      test -f "/runtime/zendrite" && exit 0 \n\
+      go build -tags nodynamic -v -o /runtime /zendrite/cmd/zendrite \n\
+    fi \n\
     ' > compile.sh && chmod +x compile.sh
 
 # This script runs Zendrite for us. Must be run in the /runtime directory.

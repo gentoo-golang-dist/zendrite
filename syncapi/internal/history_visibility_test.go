@@ -9,7 +9,7 @@ import (
 
 	"codefloe.com/pat-s/gomatrixserverlib"
 	"codefloe.com/pat-s/gomatrixserverlib/spec"
-	"gotest.tools/v3/assert"
+	"github.com/stretchr/testify/assert"
 
 	rsapi "codefloe.com/pat-s/zendrite/roomserver/api"
 	"codefloe.com/pat-s/zendrite/roomserver/types"
@@ -215,7 +215,7 @@ func Test_ApplyHistoryVisbility_Boundaries(t *testing.T) {
 		filteredEventIDs[i] = event.EventID()
 	}
 
-	assert.DeepEqual(t,
+	assert.Equal(t,
 		[]string{
 			"$create-event",   // Always see m.room.create
 			"$creator-joined", // Always see membership
@@ -276,7 +276,7 @@ func Test_ApplyHistoryVisibility_StickyEvents(t *testing.T) {
 	}
 
 	// Other joined after these events, so history visibility hides them.
-	assert.DeepEqual(t, []string{"$sticky"}, filter(spec.Join, "messages"))
-	assert.DeepEqual(t, []string{}, filter(spec.Join, SyncEndpoint))
-	assert.DeepEqual(t, []string{}, filter(spec.Leave, "messages"))
+	assert.Equal(t, []string{"$sticky"}, filter(spec.Join, "messages"))
+	assert.Equal(t, []string{}, filter(spec.Join, SyncEndpoint))
+	assert.Equal(t, []string{}, filter(spec.Leave, "messages"))
 }

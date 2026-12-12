@@ -48,6 +48,7 @@ func TestBackfillRedactsEventAlreadyStored(t *testing.T) {
 		defer closeDB()
 		options := config.DatabaseOptions{ConnectionString: config.DataSource(connStr)}
 		cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+		t.Cleanup(cm.Close)
 		db, err := storage.NewSyncServerDatasource(t.Context(), cm, &options)
 		require.NoError(t, err)
 

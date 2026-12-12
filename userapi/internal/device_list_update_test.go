@@ -17,12 +17,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"codefloe.com/pat-s/gomatrixserverlib"
 	"codefloe.com/pat-s/gomatrixserverlib/fclient"
 	"codefloe.com/pat-s/gomatrixserverlib/spec"
+	"github.com/stretchr/testify/require"
 
 	api2 "codefloe.com/pat-s/zendrite/federationapi/api"
 	"codefloe.com/pat-s/zendrite/federationapi/statistics"
@@ -52,7 +54,8 @@ type mockDeviceListUpdaterDatabase struct {
 	prevIDsExist func(string, []int64) bool
 	storedKeys   []api.DeviceMessage
 	forgotten    []string
-	mu           sync.Mutex // protect staleUsers
+	staleMarks   int        // number of MarkDeviceListStale(..., true) calls
+	mu           sync.Mutex // protect staleUsers and staleMarks
 }
 
 func (d *mockDeviceListUpdaterDatabase) DeleteStaleDeviceLists(ctx context.Context, userIDs []string) error {
@@ -111,7 +114,16 @@ func (d *mockDeviceListUpdaterDatabase) MarkDeviceListStale(ctx context.Context,
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.staleUsers[userID] = isStale
+	if isStale {
+		d.staleMarks++
+	}
 	return nil
+}
+
+func (d *mockDeviceListUpdaterDatabase) staleMarkCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.staleMarks
 }
 
 func (d *mockDeviceListUpdaterDatabase) isStale(userID string) bool {
@@ -297,7 +309,6 @@ func TestUpdateNoPrevID(t *testing.T) {
 // Test that if we make N calls to ManualUpdate for the same user, we only do it once, assuming the
 // update is still ongoing.
 func TestDebounce(t *testing.T) {
-	t.Skipf("panic on closed channel on GHA")
 	db := &mockDeviceListUpdaterDatabase{
 		staleUsers: make(map[string]bool),
 		prevIDsExist: func(string, []int64) bool {
@@ -311,14 +322,22 @@ func TestDebounce(t *testing.T) {
 	userID := "@alice:example.com"
 	keyJSON := `{"user_id":"` + userID + `","device_id":"JLAFKJWSCS","algorithms":["m.olm.v1.curve25519-aes-sha2","m.megolm.v1.aes-sha2"],"keys":{"curve25519:JLAFKJWSCS":"3C5BFWi2Y8MaVvjM8M22DBmh24PmgR0nPvJOIArzgyI","ed25519:JLAFKJWSCS":"lEuiRJBit0IG6nUf5pUzWTUEsRVVe/HJkoKuEww9ULI"},"signatures":{"` + userID + `":{"ed25519:JLAFKJWSCS":"dSO80A01XiigH3uBiDVx/EjzaoycHcjq9lfQX0uWsqxl2giMIiSPR8a4d291W1ihKJL/a+myXS367WT6NAIcBA"}}}`
 	incomingFedReq := make(chan struct{})
+	var incomingOnce sync.Once
+	var fedCalls atomic.Int32
 	fedClient := newFedClient(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Path != "/_matrix/federation/v1/user/devices/"+url.PathEscape(userID) {
 			return nil, fmt.Errorf("test: invalid path: %s", req.URL.Path)
 		}
-		close(incomingFedReq)
+		fedCalls.Add(1)
+		incomingOnce.Do(func() { close(incomingFedReq) })
 		return <-fedCh, nil
 	})
-	updater := NewDeviceListUpdater(process.NewProcessContext(), db, ap, producer, fedClient, 1, nil, "localhost", caching.DisableMetrics, testIsBlacklistedOrBackingOff)
+	processCtx := process.NewProcessContext()
+	t.Cleanup(func() {
+		processCtx.ShutdownZendrite()
+		processCtx.WaitForComponentsToFinish()
+	})
+	updater := NewDeviceListUpdater(processCtx, db, ap, producer, fedClient, 1, nil, "example.test", caching.DisableMetrics, testIsBlacklistedOrBackingOff)
 	if err := updater.Start(); err != nil {
 		t.Fatalf("failed to start updater: %s", err)
 	}
@@ -342,6 +361,10 @@ func TestDebounce(t *testing.T) {
 		t.Fatalf("timed out waiting for updater to hit federation")
 	}
 
+	// Wait for every call to mark the user stale before answering: a call that only
+	// starts after the update completed would rightly trigger a second fetch.
+	require.Eventually(t, func() bool { return db.staleMarkCount() == 5 }, 5*time.Second, time.Millisecond)
+
 	// user should be marked as stale
 	if !db.isStale(userID) {
 		t.Errorf("user %s not marked as stale", userID)
@@ -364,13 +387,14 @@ func TestDebounce(t *testing.T) {
 		`)),
 	}
 	close(fedCh)
-	// wait until all 5 ManualUpdates return. If we hit federation again we won't send a response
-	// and should panic with read on a closed channel
+	// wait until all 5 ManualUpdates return.
 	wg.Wait()
 
-	// user is no longer stale now
-	if db.isStale(userID) {
-		t.Errorf("user %s is marked as stale", userID)
+	// user is no longer stale once the in-flight worker completes
+	require.Eventually(t, func() bool { return !db.isStale(userID) }, 2*time.Second, 10*time.Millisecond, "user %s is still marked as stale", userID)
+
+	if calls := fedCalls.Load(); calls != 1 {
+		t.Errorf("expected 1 debounced federation request, got %d", calls)
 	}
 }
 
@@ -379,6 +403,7 @@ func mustCreateKeyserverDB(t *testing.T, dbType test.DBType) (storage.KeyDatabas
 
 	connStr, clearDB := test.PrepareDBConnectionString(t, dbType)
 	cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+	t.Cleanup(cm.Close)
 	db, err := storage.NewKeyDatabase(cm, &config.DatabaseOptions{ConnectionString: config.DataSource(connStr)})
 	if err != nil {
 		t.Fatal(err)

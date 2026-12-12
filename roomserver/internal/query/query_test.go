@@ -14,6 +14,7 @@ import (
 
 	"codefloe.com/pat-s/gomatrixserverlib"
 	"codefloe.com/pat-s/gomatrixserverlib/spec"
+	"github.com/stretchr/testify/require"
 
 	"codefloe.com/pat-s/zendrite/internal/caching"
 	"codefloe.com/pat-s/zendrite/internal/sqlutil"
@@ -113,10 +114,7 @@ func TestGetAuthChainSingle(t *testing.T) {
 	}
 
 	expectedIDs := []string{"a", "b", "c", "d", "e"}
-
-	if !test.UnsortedStringSliceEqual(expectedIDs, returnedIDs) {
-		t.Fatalf("returnedIDs got '%v', expected '%v'", returnedIDs, expectedIDs)
-	}
+	require.ElementsMatch(t, expectedIDs, returnedIDs)
 }
 
 func TestGetAuthChainMultiple(t *testing.T) {
@@ -145,10 +143,7 @@ func TestGetAuthChainMultiple(t *testing.T) {
 	}
 
 	expectedIDs := []string{"a", "b", "c", "d", "e", "f"}
-
-	if !test.UnsortedStringSliceEqual(expectedIDs, returnedIDs) {
-		t.Fatalf("returnedIDs got '%v', expected '%v'", returnedIDs, expectedIDs)
-	}
+	require.ElementsMatch(t, expectedIDs, returnedIDs)
 }
 
 func TestMissingEventsResponseWithUnloadedFilterEvents(t *testing.T) {
@@ -178,6 +173,7 @@ func mustCreateDatabase(t *testing.T, dbType test.DBType) (storage.Database, fun
 	conStr, close := test.PrepareDBConnectionString(t, dbType)
 	caches := caching.NewRistrettoCache(8*1024*1024, time.Hour, caching.DisableMetrics)
 	cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+	t.Cleanup(cm.Close)
 	db, err := storage.Open(context.Background(), cm, &config.DatabaseOptions{ConnectionString: config.DataSource(conStr)}, caches)
 	if err != nil {
 		t.Fatalf("failed to create Database: %v", err)

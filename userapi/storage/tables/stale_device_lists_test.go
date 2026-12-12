@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"codefloe.com/pat-s/gomatrixserverlib/spec"
+	"github.com/stretchr/testify/require"
 
 	"codefloe.com/pat-s/zendrite/internal/sqlutil"
 	"codefloe.com/pat-s/zendrite/setup/config"
@@ -22,6 +23,7 @@ func mustCreateTable(t *testing.T, dbType test.DBType) (tab tables.StaleDeviceLi
 	if err != nil {
 		t.Fatalf("failed to open database: %s", err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
 	switch dbType {
 	case test.DBTypePostgres:
 		tab, err = postgres.NewPostgresStaleDeviceListsTable(db)
@@ -60,9 +62,7 @@ func TestStaleDeviceLists(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to query stale device lists: %s", err)
 		}
-		if !test.UnsortedStringSliceEqual(wantStaleUsers, gotStaleUsers) {
-			t.Fatalf("expected stale users %v, got %v", wantStaleUsers, gotStaleUsers)
-		}
+		require.ElementsMatch(t, wantStaleUsers, gotStaleUsers)
 
 		// Query all servers
 		wantStaleUsers = []string{alice.ID, bob.ID, charlie}
@@ -70,9 +70,7 @@ func TestStaleDeviceLists(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to query stale device lists: %s", err)
 		}
-		if !test.UnsortedStringSliceEqual(wantStaleUsers, gotStaleUsers) {
-			t.Fatalf("expected stale users %v, got %v", wantStaleUsers, gotStaleUsers)
-		}
+		require.ElementsMatch(t, wantStaleUsers, gotStaleUsers)
 
 		// Delete stale devices
 		deleteUsers := []string{alice.ID, bob.ID}

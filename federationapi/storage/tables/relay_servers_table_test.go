@@ -39,6 +39,7 @@ func mustCreateRelayServersTable(
 		ConnectionString: config.DataSource(connStr),
 	}, sqlutil.NewExclusiveWriter())
 	assert.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	var tab tables.FederationRelayServers
 	switch dbType {
 	case test.DBTypePostgres:

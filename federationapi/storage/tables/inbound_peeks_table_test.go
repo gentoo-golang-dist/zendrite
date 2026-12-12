@@ -25,6 +25,7 @@ func mustCreateInboundpeeksTable(t *testing.T, dbType test.DBType) (tables.Feder
 	if err != nil {
 		t.Fatalf("failed to open database: %s", err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
 	var tab tables.FederationInboundPeeks
 	switch dbType {
 	case test.DBTypePostgres:

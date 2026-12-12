@@ -88,6 +88,7 @@ func TestNotifyUserCountsAsync(t *testing.T) {
 		connStr, close := test.PrepareDBConnectionString(t, dbType)
 		defer close()
 		cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+		t.Cleanup(cm.Close)
 		db, err := storage.NewUserDatabase(ctx, cm, &config.DatabaseOptions{
 			ConnectionString: config.DataSource(connStr),
 		}, "test", bcrypt.MinCost, 0, 0, "")
@@ -153,6 +154,7 @@ func TestNotifyUserCountsAsyncDisabledPusher(t *testing.T) {
 		connStr, closeDB := test.PrepareDBConnectionString(t, dbType)
 		defer closeDB()
 		cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+		t.Cleanup(cm.Close)
 		db, err := storage.NewUserDatabase(ctx, cm, &config.DatabaseOptions{
 			ConnectionString: config.DataSource(connStr),
 		}, "test", bcrypt.MinCost, 0, 0, "")

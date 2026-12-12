@@ -20,7 +20,7 @@ import (
 	"codefloe.com/pat-s/gomatrixserverlib/spec"
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
-	"gotest.tools/v3/poll"
+	"github.com/stretchr/testify/require"
 
 	"codefloe.com/pat-s/zendrite/federationapi/producers"
 	rsAPI "codefloe.com/pat-s/zendrite/roomserver/api"
@@ -283,13 +283,7 @@ func TestProcessTransactionRequestEDUTyping(t *testing.T) {
 	assert.Nil(t, jsonRes)
 	assert.Zero(t, len(txnRes.PDUs))
 
-	check := func(log poll.LogT) poll.Result {
-		if received.Load() {
-			return poll.Success()
-		}
-		return poll.Continue("waiting for events to be processed")
-	}
-	poll.WaitOn(t, check, poll.WithTimeout(2*time.Second), poll.WithDelay(10*time.Millisecond))
+	require.Eventually(t, received.Load, 2*time.Second, 10*time.Millisecond, "waiting for events to be processed")
 }
 
 func TestProcessTransactionRequestEDUToDevice(t *testing.T) {
@@ -349,13 +343,7 @@ func TestProcessTransactionRequestEDUToDevice(t *testing.T) {
 	assert.Nil(t, jsonRes)
 	assert.Zero(t, len(txnRes.PDUs))
 
-	check := func(log poll.LogT) poll.Result {
-		if received.Load() {
-			return poll.Success()
-		}
-		return poll.Continue("waiting for events to be processed")
-	}
-	poll.WaitOn(t, check, poll.WithTimeout(2*time.Second), poll.WithDelay(10*time.Millisecond))
+	require.Eventually(t, received.Load, 2*time.Second, 10*time.Millisecond, "waiting for events to be processed")
 }
 
 func TestProcessTransactionRequestEDUDeviceListUpdate(t *testing.T) {
@@ -426,13 +414,7 @@ func TestProcessTransactionRequestEDUDeviceListUpdate(t *testing.T) {
 	assert.Nil(t, jsonRes)
 	assert.Zero(t, len(txnRes.PDUs))
 
-	check := func(log poll.LogT) poll.Result {
-		if received.Load() {
-			return poll.Success()
-		}
-		return poll.Continue("waiting for events to be processed")
-	}
-	poll.WaitOn(t, check, poll.WithTimeout(2*time.Second), poll.WithDelay(10*time.Millisecond))
+	require.Eventually(t, received.Load, 2*time.Second, 10*time.Millisecond, "waiting for events to be processed")
 }
 
 func TestProcessTransactionRequestEDUReceipt(t *testing.T) {
@@ -520,13 +502,7 @@ func TestProcessTransactionRequestEDUReceipt(t *testing.T) {
 	assert.Nil(t, jsonRes)
 	assert.Zero(t, len(txnRes.PDUs))
 
-	check := func(log poll.LogT) poll.Result {
-		if received.Load() {
-			return poll.Success()
-		}
-		return poll.Continue("waiting for events to be processed")
-	}
-	poll.WaitOn(t, check, poll.WithTimeout(2*time.Second), poll.WithDelay(10*time.Millisecond))
+	require.Eventually(t, received.Load, 2*time.Second, 10*time.Millisecond, "waiting for events to be processed")
 }
 
 func TestProcessTransactionRequestEDUSigningKeyUpdate(t *testing.T) {
@@ -567,13 +543,7 @@ func TestProcessTransactionRequestEDUSigningKeyUpdate(t *testing.T) {
 	assert.Nil(t, jsonRes)
 	assert.Zero(t, len(txnRes.PDUs))
 
-	check := func(log poll.LogT) poll.Result {
-		if received.Load() {
-			return poll.Success()
-		}
-		return poll.Continue("waiting for events to be processed")
-	}
-	poll.WaitOn(t, check, poll.WithTimeout(2*time.Second), poll.WithDelay(10*time.Millisecond))
+	require.Eventually(t, received.Load, 2*time.Second, 10*time.Millisecond, "waiting for events to be processed")
 }
 
 func TestProcessTransactionRequestEDUPresence(t *testing.T) {
@@ -622,13 +592,7 @@ func TestProcessTransactionRequestEDUPresence(t *testing.T) {
 	assert.Nil(t, jsonRes)
 	assert.Zero(t, len(txnRes.PDUs))
 
-	check := func(log poll.LogT) poll.Result {
-		if received.Load() {
-			return poll.Success()
-		}
-		return poll.Continue("waiting for events to be processed")
-	}
-	poll.WaitOn(t, check, poll.WithTimeout(2*time.Second), poll.WithDelay(10*time.Millisecond))
+	require.Eventually(t, received.Load, 2*time.Second, 10*time.Millisecond, "waiting for events to be processed")
 }
 
 func TestProcessTransactionRequestEDUUnhandled(t *testing.T) {

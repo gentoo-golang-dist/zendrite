@@ -75,3 +75,14 @@ func (c *Connections) Connection(dbProperties *config.DatabaseOptions) (*sql.DB,
 	}
 	return db, writer, nil
 }
+
+// Close closes every database handle opened through this connection manager.
+func (c *Connections) Close() {
+	c.existingConnections.Range(func(key, value any) bool {
+		if ex, ok := value.(*con); ok && ex != nil && ex.db != nil {
+			_ = ex.db.Close()
+		}
+		c.existingConnections.Delete(key)
+		return true
+	})
+}

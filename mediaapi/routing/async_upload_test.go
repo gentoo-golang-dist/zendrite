@@ -42,6 +42,7 @@ func newAsyncUploadEnv(t *testing.T, dbType test.DBType) *asyncUploadEnv {
 	connStr, closeDB := test.PrepareDBConnectionString(t, dbType)
 	t.Cleanup(closeDB)
 	cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+	t.Cleanup(cm.Close)
 	db, err := storage.NewMediaAPIDatasource(cm, &config.DatabaseOptions{
 		ConnectionString: config.DataSource(connStr),
 	})

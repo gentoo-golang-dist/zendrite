@@ -29,6 +29,7 @@ func newUnPartialStatedRoomsTable(t *testing.T, dbType test.DBType) (tables.UnPa
 		ConnectionString: config.DataSource(connStr),
 	}, sqlutil.NewExclusiveWriter())
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 
 	var tab tables.UnPartialStatedRooms
 	switch dbType {

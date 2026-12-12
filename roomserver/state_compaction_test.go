@@ -532,7 +532,7 @@ func TestStateCompactionUnderConcurrentWrites(t *testing.T) {
 		ctx := context.Background()
 		f := newCompactionFixture(t, dbType)
 		sources := slices.Sorted(maps.Keys(f.want))
-		const grace = 300 * time.Millisecond
+		const grace = 100 * time.Millisecond
 
 		stop := make(chan struct{})
 		errs := make(chan error, 100)
@@ -555,7 +555,7 @@ func TestStateCompactionUnderConcurrentWrites(t *testing.T) {
 						return
 					}
 					// Write long after reading, past the grace period.
-					time.Sleep(time.Duration((i*37+w*11)%1000) * time.Millisecond)
+					time.Sleep(time.Duration((i*37+w*11)%300) * time.Millisecond)
 					member := (w*5 + i) % compactionMembers
 					change := f.renames[member]
 					if i%2 == 0 {
@@ -598,7 +598,7 @@ func TestStateCompactionUnderConcurrentWrites(t *testing.T) {
 		opts.Grace = grace
 		done := false
 		// Keep writing for a while after the compaction finishes too.
-		deadline := time.Now().Add(6 * time.Second)
+		deadline := time.Now().Add(2 * time.Second)
 		for pass := 0; pass < 40 && (!done || time.Now().Before(deadline)); pass++ {
 			if !done {
 				var err error

@@ -27,13 +27,18 @@ type NATSInstance struct {
 	// Ownership is set only in HA, where every publication must pass the
 	// activation's ownership check before it reaches the broker.
 	Ownership Ownership
+	mu        sync.Mutex
 	nc        *natsclient.Conn
 	js        natsclient.JetStreamContext
 }
 
-var natsLock sync.Mutex
-
 func DeleteAllStreams(js natsclient.JetStreamContext, cfg *config.JetStream) {
+	// Embedded in-memory servers are torn down completely when the process
+	// context shuts down; deleting streams beforehand only races with live
+	// consumers and spams "nats: consumer deleted" warnings.
+	if cfg.InMemory && len(cfg.Addresses) == 0 {
+		return
+	}
 	for _, stream := range streams { // streams are defined in streams.go
 		name := cfg.Prefixed(stream.Name)
 		_ = js.DeleteStream(name)
@@ -41,8 +46,8 @@ func DeleteAllStreams(js natsclient.JetStreamContext, cfg *config.JetStream) {
 }
 
 func (s *NATSInstance) Prepare(process *process.ProcessContext, cfg *config.JetStream) (natsclient.JetStreamContext, *natsclient.Conn) {
-	natsLock.Lock()
-	defer natsLock.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var err error
 
 	// If an existing connection exists, return it.
@@ -74,7 +79,7 @@ func (s *NATSInstance) Prepare(process *process.ProcessContext, cfg *config.JetS
 			MaxPayload:      embeddedMaxPayload,
 			NoSigs:          true,
 			NoLog:           cfg.NoLog,
-			SyncAlways:      true,
+			SyncAlways:      !cfg.InMemory,
 			// Since 2.15 the server caps every stream at 1000 consumers
 			// unless told otherwise, and the roomserver keeps a durable
 			// consumer for every room active in the last day (issue #745).

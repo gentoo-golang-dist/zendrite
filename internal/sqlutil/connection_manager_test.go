@@ -16,6 +16,7 @@ func TestConnectionManager(t *testing.T) {
 			conStr, close := test.PrepareDBConnectionString(t, dbType)
 			t.Cleanup(close)
 			cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+			t.Cleanup(cm.Close)
 
 			dbProps := &config.DatabaseOptions{ConnectionString: config.DataSource(conStr)}
 			db, writer, err := cm.Connection(dbProps)
@@ -71,6 +72,7 @@ func TestConnectionManager(t *testing.T) {
 			conStr, close := test.PrepareDBConnectionString(t, dbType)
 			t.Cleanup(close)
 			cm := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{ConnectionString: config.DataSource(conStr)})
+			t.Cleanup(cm.Close)
 
 			dbProps := &config.DatabaseOptions{}
 			db, writer, err := cm.Connection(dbProps)
@@ -126,6 +128,7 @@ func TestConnectionManager(t *testing.T) {
 
 	// test invalid connection string configured
 	cm2 := sqlutil.NewConnectionManager(nil, config.DatabaseOptions{})
+	t.Cleanup(cm2.Close)
 	_, _, err := cm2.Connection(&config.DatabaseOptions{ConnectionString: "http://"})
 	if err == nil {
 		t.Fatal("expected an error but got none")

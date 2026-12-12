@@ -45,27 +45,9 @@ func WithStateKey(skey string) eventModifier {
 	}
 }
 
-func WithUnsigned(unsigned any) eventModifier {
-	return func(e *eventMods) {
-		e.unsigned = unsigned
-	}
-}
-
 func WithAuthIDs(evs []string) eventModifier {
 	return func(e *eventMods) {
 		e.authEvents = evs
-	}
-}
-
-func WithKeyID(keyID gomatrixserverlib.KeyID) eventModifier {
-	return func(e *eventMods) {
-		e.keyID = keyID
-	}
-}
-
-func WithPrivateKey(pkey ed25519.PrivateKey) eventModifier {
-	return func(e *eventMods) {
-		e.privKey = pkey
 	}
 }
 
@@ -88,12 +70,6 @@ func WithStickyDuration(d time.Duration) eventModifier {
 func WithPrevEvents(eventIDs ...string) eventModifier {
 	return func(e *eventMods) {
 		e.prevEvents = eventIDs
-	}
-}
-
-func WithOrigin(origin spec.ServerName) eventModifier {
-	return func(e *eventMods) {
-		e.origin = origin
 	}
 }
 

@@ -54,6 +54,7 @@ func mustCreateQueueJSONTable(
 		ConnectionString: config.DataSource(connStr),
 	}, sqlutil.NewExclusiveWriter())
 	assert.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	var tab tables.RelayQueueJSON
 	switch dbType {
 	case test.DBTypePostgres:

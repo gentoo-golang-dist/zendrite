@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"codefloe.com/pat-s/zendrite/clientapi/routing"
 	"codefloe.com/pat-s/zendrite/internal/caching"
 	"codefloe.com/pat-s/zendrite/internal/httputil"
 	"codefloe.com/pat-s/zendrite/internal/sqlutil"
@@ -25,6 +26,11 @@ import (
 )
 
 func TestMutualRooms(t *testing.T) {
+	const pageSize = 5
+	prevPageSize := routing.MutualRoomsPageSize
+	routing.MutualRoomsPageSize = pageSize
+	t.Cleanup(func() { routing.MutualRoomsPageSize = prevPageSize })
+
 	test.WithAllDatabases(t, func(t *testing.T, dbType test.DBType) {
 		cfg, processCtx, closeDB := testrig.CreateConfig(t, dbType)
 		defer closeDB()
@@ -44,8 +50,8 @@ func TestMutualRooms(t *testing.T) {
 		createAccessTokens(t, accessTokens, userAPI, processCtx.Context(), routers)
 		ctx := processCtx.Context()
 		rooms := make(map[string]*test.Room)
-		shared := make([]string, 0, 101)
-		for range 101 {
+		shared := make([]string, 0, pageSize+1)
+		for range pageSize + 1 {
 			room := test.NewRoom(t, alice)
 			room.CreateAndInsert(t, bob, spec.MRoomMember, map[string]string{"membership": spec.Join}, test.WithStateKey(bob.ID))
 			require.NoError(t, api.SendEvents(ctx, rsAPI, api.KindNew, room.Events(), "test", "test", "test", nil, false))
@@ -92,15 +98,15 @@ func TestMutualRooms(t *testing.T) {
 			})
 		}
 		first := request(t, alice, query, http.StatusOK)
-		require.EqualValues(t, 101, first.Get("count").Int())
-		require.Len(t, first.Get("joined").Array(), 100)
+		require.EqualValues(t, pageSize+1, first.Get("count").Int())
+		require.Len(t, first.Get("joined").Array(), pageSize)
 		token := first.Get("next_batch").String()
 		require.NotEmpty(t, token)
 		next := query + "&from=" + url.QueryEscape(token)
 		last := request(t, alice, next, http.StatusOK)
-		require.Equal(t, shared[100], last.Get("joined.0").String())
+		require.Equal(t, shared[pageSize], last.Get("joined.0").String())
 		require.Len(t, last.Get("joined").Array(), 1)
-		require.EqualValues(t, 101, last.Get("count").Int())
+		require.EqualValues(t, pageSize+1, last.Get("count").Int())
 		require.False(t, last.Get("next_batch").Exists())
 		for i, room := range first.Get("joined").Array() {
 			require.Equal(t, shared[i], room.String())
@@ -119,17 +125,17 @@ func TestMutualRooms(t *testing.T) {
 		}
 		changeMembership(rooms[shared[0]], bob, bob, spec.Leave)
 		last = request(t, alice, next, http.StatusOK)
-		require.Equal(t, shared[100], last.Get("joined.0").String())
-		require.EqualValues(t, 100, last.Get("count").Int())
+		require.Equal(t, shared[pageSize], last.Get("joined.0").String())
+		require.EqualValues(t, pageSize, last.Get("count").Int())
 		// A ban on a later page must immediately stop exposing that room.
-		changeMembership(rooms[shared[100]], alice, bob, spec.Ban)
+		changeMembership(rooms[shared[pageSize]], alice, bob, spec.Ban)
 		last = request(t, alice, next, http.StatusOK)
 		require.Equal(t, "[]", last.Get("joined").Raw)
-		require.EqualValues(t, 99, last.Get("count").Int())
+		require.EqualValues(t, pageSize-1, last.Get("count").Int())
 		require.False(t, last.Get("next_batch").Exists())
 		changeMembership(rooms[shared[0]], bob, bob, spec.Join)
-		require.EqualValues(t, 100, request(t, alice, query, http.StatusOK).Get("count").Int())
+		require.EqualValues(t, pageSize, request(t, alice, query, http.StatusOK).Get("count").Int())
 		changeMembership(rooms[shared[0]], alice, alice, spec.Leave)
-		require.EqualValues(t, 99, request(t, alice, query, http.StatusOK).Get("count").Int())
+		require.EqualValues(t, pageSize-1, request(t, alice, query, http.StatusOK).Get("count").Int())
 	})
 }

@@ -23,7 +23,6 @@ import (
 	"github.com/matrix-org/gomatrix"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gotest.tools/v3/poll"
 
 	"codefloe.com/pat-s/zendrite/federationapi/statistics"
 	"codefloe.com/pat-s/zendrite/federationapi/storage"
@@ -145,18 +144,18 @@ func TestSendPDUOnSuccessRemovedFromDB(t *testing.T) {
 	err := queues.SendEvent(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() == 1 {
 			data, dbErr := db.GetPendingPDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 0 {
-				return poll.Success()
+				return pollSuccess()
 			}
-			return poll.Continue("waiting for event to be removed from database. Currently present PDU: %d", len(data))
+			return pollContinue("waiting for event to be removed from database. Currently present PDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 }
 
 func TestSendEDUOnSuccessRemovedFromDB(t *testing.T) {
@@ -174,18 +173,18 @@ func TestSendEDUOnSuccessRemovedFromDB(t *testing.T) {
 	err := queues.SendEDU(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() == 1 {
 			data, dbErr := db.GetPendingEDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 0 {
-				return poll.Success()
+				return pollSuccess()
 			}
-			return poll.Continue("waiting for event to be removed from database. Currently present EDU: %d", len(data))
+			return pollContinue("waiting for event to be removed from database. Currently present EDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 }
 
 func TestSendPDUOnFailStoredInDB(t *testing.T) {
@@ -203,19 +202,19 @@ func TestSendPDUOnFailStoredInDB(t *testing.T) {
 	err := queues.SendEvent(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		// Wait for 2 backoff attempts to ensure there was adequate time to attempt sending
 		if fc.txCount.Load() >= 2 {
 			data, dbErr := db.GetPendingPDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 1 {
-				return poll.Success()
+				return pollSuccess()
 			}
-			return poll.Continue("waiting for event to be added to database. Currently present PDU: %d", len(data))
+			return pollContinue("waiting for event to be added to database. Currently present PDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 }
 
 func TestSendEDUOnFailStoredInDB(t *testing.T) {
@@ -233,19 +232,19 @@ func TestSendEDUOnFailStoredInDB(t *testing.T) {
 	err := queues.SendEDU(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		// Wait for 2 backoff attempts to ensure there was adequate time to attempt sending
 		if fc.txCount.Load() >= 2 {
 			data, dbErr := db.GetPendingEDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 1 {
-				return poll.Success()
+				return pollSuccess()
 			}
-			return poll.Continue("waiting for event to be added to database. Currently present EDU: %d", len(data))
+			return pollContinue("waiting for event to be added to database. Currently present EDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 }
 
 // endOfBackoffCheck returns when to stop checking that a backoff was not
@@ -277,19 +276,19 @@ func TestSendPDUAgainDoesntInterruptBackoff(t *testing.T) {
 	err := queues.SendEvent(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		// Wait for 2 backoff attempts to ensure there was adequate time to attempt sending
 		if fc.txCount.Load() >= 2 {
 			data, dbErr := db.GetPendingPDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 1 {
-				return poll.Success()
+				return pollSuccess()
 			}
-			return poll.Continue("waiting for event to be added to database. Currently present PDU: %d", len(data))
+			return pollContinue("waiting for event to be added to database. Currently present PDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 
 	fc.shouldTxSucceed = true
 	ev = mustCreatePDU(t)
@@ -297,20 +296,20 @@ func TestSendPDUAgainDoesntInterruptBackoff(t *testing.T) {
 	assert.NoError(t, err)
 
 	pollEnd := endOfBackoffCheck(queues, destination)
-	immediateCheck := func(log poll.LogT) poll.Result {
+	immediateCheck := func(log pollLogT) pollResult {
 		if time.Now().After(pollEnd) {
 			// Allow more than enough time for the backoff to be interrupted before
 			// reporting that it wasn't.
-			return poll.Success()
+			return pollSuccess()
 		}
 		data, dbErr := db.GetPendingPDUs(pc.Context(), destination, 100)
 		assert.NoError(t, dbErr)
 		if len(data) == 0 {
-			return poll.Error(fmt.Errorf("The backoff was interrupted early"))
+			return pollError(fmt.Errorf("The backoff was interrupted early"))
 		}
-		return poll.Continue("waiting for events to be removed from database. Currently present PDU: %d", len(data))
+		return pollContinue("waiting for events to be removed from database. Currently present PDU: %d", len(data))
 	}
-	poll.WaitOn(t, immediateCheck, poll.WithTimeout(2*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, immediateCheck, pollWithTimeout(2*time.Second))
 }
 
 func TestSendEDUAgainDoesntInterruptBackoff(t *testing.T) {
@@ -328,19 +327,19 @@ func TestSendEDUAgainDoesntInterruptBackoff(t *testing.T) {
 	err := queues.SendEDU(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		// Wait for 2 backoff attempts to ensure there was adequate time to attempt sending
 		if fc.txCount.Load() >= 2 {
 			data, dbErr := db.GetPendingEDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 1 {
-				return poll.Success()
+				return pollSuccess()
 			}
-			return poll.Continue("waiting for event to be added to database. Currently present EDU: %d", len(data))
+			return pollContinue("waiting for event to be added to database. Currently present EDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 
 	fc.shouldTxSucceed = true
 	ev = mustCreateEDU(t)
@@ -348,20 +347,20 @@ func TestSendEDUAgainDoesntInterruptBackoff(t *testing.T) {
 	assert.NoError(t, err)
 
 	pollEnd := endOfBackoffCheck(queues, destination)
-	immediateCheck := func(log poll.LogT) poll.Result {
+	immediateCheck := func(log pollLogT) pollResult {
 		if time.Now().After(pollEnd) {
 			// Allow more than enough time for the backoff to be interrupted before
 			// reporting that it wasn't.
-			return poll.Success()
+			return pollSuccess()
 		}
 		data, dbErr := db.GetPendingEDUs(pc.Context(), destination, 100)
 		assert.NoError(t, dbErr)
 		if len(data) == 0 {
-			return poll.Error(fmt.Errorf("The backoff was interrupted early"))
+			return pollError(fmt.Errorf("The backoff was interrupted early"))
 		}
-		return poll.Continue("waiting for events to be removed from database. Currently present EDU: %d", len(data))
+		return pollContinue("waiting for events to be removed from database. Currently present EDU: %d", len(data))
 	}
-	poll.WaitOn(t, immediateCheck, poll.WithTimeout(2*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, immediateCheck, pollWithTimeout(2*time.Second))
 }
 
 func TestSendPDUMultipleFailuresBlacklisted(t *testing.T) {
@@ -379,21 +378,21 @@ func TestSendPDUMultipleFailuresBlacklisted(t *testing.T) {
 	err := queues.SendEvent(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() == failuresUntilBlacklist {
 			data, dbErr := db.GetPendingPDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 1 {
 				if val, _ := db.IsServerBlacklisted(destination); val {
-					return poll.Success()
+					return pollSuccess()
 				}
-				return poll.Continue("waiting for server to be blacklisted")
+				return pollContinue("waiting for server to be blacklisted")
 			}
-			return poll.Continue("waiting for event to be added to database. Currently present PDU: %d", len(data))
+			return pollContinue("waiting for event to be added to database. Currently present PDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 }
 
 func TestSendEDUMultipleFailuresBlacklisted(t *testing.T) {
@@ -411,21 +410,21 @@ func TestSendEDUMultipleFailuresBlacklisted(t *testing.T) {
 	err := queues.SendEDU(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() == failuresUntilBlacklist {
 			data, dbErr := db.GetPendingEDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 1 {
 				if val, _ := db.IsServerBlacklisted(destination); val {
-					return poll.Success()
+					return pollSuccess()
 				}
-				return poll.Continue("waiting for server to be blacklisted")
+				return pollContinue("waiting for server to be blacklisted")
 			}
-			return poll.Continue("waiting for event to be added to database. Currently present EDU: %d", len(data))
+			return pollContinue("waiting for event to be added to database. Currently present EDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 }
 
 func TestSendPDUBlacklistedWithPriorExternalFailure(t *testing.T) {
@@ -448,21 +447,21 @@ func TestSendPDUBlacklistedWithPriorExternalFailure(t *testing.T) {
 	// With a prior external failure, only failuresUntilBlacklist-1 transactions are needed
 	// to reach the blacklist threshold
 	expectedTxCount := failuresUntilBlacklist - 1
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() >= expectedTxCount {
 			data, dbErr := db.GetPendingPDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 1 {
 				if val, _ := db.IsServerBlacklisted(destination); val {
-					return poll.Success()
+					return pollSuccess()
 				}
-				return poll.Continue("waiting for server to be blacklisted")
+				return pollContinue("waiting for server to be blacklisted")
 			}
-			return poll.Continue("waiting for event to be added to database. Currently present PDU: %d", len(data))
+			return pollContinue("waiting for event to be added to database. Currently present PDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 }
 
 func TestSendEDUBlacklistedWithPriorExternalFailure(t *testing.T) {
@@ -485,21 +484,21 @@ func TestSendEDUBlacklistedWithPriorExternalFailure(t *testing.T) {
 	// With a prior external failure, only failuresUntilBlacklist-1 transactions are needed
 	// to reach the blacklist threshold
 	expectedTxCount := failuresUntilBlacklist - 1
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() >= expectedTxCount {
 			data, dbErr := db.GetPendingEDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 1 {
 				if val, _ := db.IsServerBlacklisted(destination); val {
-					return poll.Success()
+					return pollSuccess()
 				}
-				return poll.Continue("waiting for server to be blacklisted")
+				return pollContinue("waiting for server to be blacklisted")
 			}
-			return poll.Continue("waiting for event to be added to database. Currently present EDU: %d", len(data))
+			return pollContinue("waiting for event to be added to database. Currently present EDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 }
 
 func TestRetryServerSendsPDUSuccessfully(t *testing.T) {
@@ -520,37 +519,37 @@ func TestRetryServerSendsPDUSuccessfully(t *testing.T) {
 	err := queues.SendEvent(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	checkBlacklisted := func(log poll.LogT) poll.Result {
+	checkBlacklisted := func(log pollLogT) pollResult {
 		if fc.txCount.Load() == failuresUntilBlacklist {
 			data, dbErr := db.GetPendingPDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 1 {
 				if val, _ := db.IsServerBlacklisted(destination); val {
 					if !dest.running.Load() {
-						return poll.Success()
+						return pollSuccess()
 					}
-					return poll.Continue("waiting for queue to stop completely")
+					return pollContinue("waiting for queue to stop completely")
 				}
-				return poll.Continue("waiting for server to be blacklisted")
+				return pollContinue("waiting for server to be blacklisted")
 			}
-			return poll.Continue("waiting for event to be added to database. Currently present PDU: %d", len(data))
+			return pollContinue("waiting for event to be added to database. Currently present PDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, checkBlacklisted, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, checkBlacklisted, pollWithTimeout(5*time.Second))
 
 	fc.shouldTxSucceed = true
 	wasBlacklisted := dest.statistics.MarkServerAlive()
 	queues.RetryServer(destination, wasBlacklisted)
-	checkRetry := func(log poll.LogT) poll.Result {
+	checkRetry := func(log pollLogT) pollResult {
 		data, dbErr := db.GetPendingPDUs(pc.Context(), destination, 100)
 		assert.NoError(t, dbErr)
 		if len(data) == 0 {
-			return poll.Success()
+			return pollSuccess()
 		}
-		return poll.Continue("waiting for event to be removed from database. Currently present PDU: %d", len(data))
+		return pollContinue("waiting for event to be removed from database. Currently present PDU: %d", len(data))
 	}
-	poll.WaitOn(t, checkRetry, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, checkRetry, pollWithTimeout(5*time.Second))
 }
 
 func TestRetryServerSendsEDUSuccessfully(t *testing.T) {
@@ -571,37 +570,37 @@ func TestRetryServerSendsEDUSuccessfully(t *testing.T) {
 	err := queues.SendEDU(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	checkBlacklisted := func(log poll.LogT) poll.Result {
+	checkBlacklisted := func(log pollLogT) pollResult {
 		if fc.txCount.Load() == failuresUntilBlacklist {
 			data, dbErr := db.GetPendingEDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 1 {
 				if val, _ := db.IsServerBlacklisted(destination); val {
 					if !dest.running.Load() {
-						return poll.Success()
+						return pollSuccess()
 					}
-					return poll.Continue("waiting for queue to stop completely")
+					return pollContinue("waiting for queue to stop completely")
 				}
-				return poll.Continue("waiting for server to be blacklisted")
+				return pollContinue("waiting for server to be blacklisted")
 			}
-			return poll.Continue("waiting for event to be added to database. Currently present EDU: %d", len(data))
+			return pollContinue("waiting for event to be added to database. Currently present EDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, checkBlacklisted, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, checkBlacklisted, pollWithTimeout(5*time.Second))
 
 	fc.shouldTxSucceed = true
 	wasBlacklisted := dest.statistics.MarkServerAlive()
 	queues.RetryServer(destination, wasBlacklisted)
-	checkRetry := func(log poll.LogT) poll.Result {
+	checkRetry := func(log pollLogT) pollResult {
 		data, dbErr := db.GetPendingEDUs(pc.Context(), destination, 100)
 		assert.NoError(t, dbErr)
 		if len(data) == 0 {
-			return poll.Success()
+			return pollSuccess()
 		}
-		return poll.Continue("waiting for event to be removed from database. Currently present EDU: %d", len(data))
+		return pollContinue("waiting for event to be removed from database. Currently present EDU: %d", len(data))
 	}
-	poll.WaitOn(t, checkRetry, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, checkRetry, pollWithTimeout(5*time.Second))
 }
 
 func TestSendPDUBatches(t *testing.T) {
@@ -634,18 +633,18 @@ func TestSendPDUBatches(t *testing.T) {
 	err := queues.SendEvent(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() == pduMultiplier+1 { // +1 for the extra SendEvent()
 			data, dbErr := db.GetPendingPDUs(pc.Context(), destination, 200)
 			assert.NoError(t, dbErr)
 			if len(data) == 0 {
-				return poll.Success()
+				return pollSuccess()
 			}
-			return poll.Continue("waiting for all events to be removed from database. Currently present PDU: %d", len(data))
+			return pollContinue("waiting for all events to be removed from database. Currently present PDU: %d", len(data))
 		}
-		return poll.Continue("waiting for the right amount of send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for the right amount of send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 	// })
 }
 
@@ -679,18 +678,18 @@ func TestSendEDUBatches(t *testing.T) {
 	err := queues.SendEDU(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() == eduMultiplier+1 { // +1 for the extra SendEvent()
 			data, dbErr := db.GetPendingEDUs(pc.Context(), destination, 200)
 			assert.NoError(t, dbErr)
 			if len(data) == 0 {
-				return poll.Success()
+				return pollSuccess()
 			}
-			return poll.Continue("waiting for all events to be removed from database. Currently present EDU: %d", len(data))
+			return pollContinue("waiting for all events to be removed from database. Currently present EDU: %d", len(data))
 		}
-		return poll.Continue("waiting for the right amount of send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for the right amount of send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 	// })
 }
 
@@ -733,20 +732,20 @@ func TestSendPDUAndEDUBatches(t *testing.T) {
 	err := queues.SendEDU(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() == multiplier+1 { // +1 for the extra SendEvent()
 			pduData, dbErrPDU := db.GetPendingPDUs(pc.Context(), destination, 200)
 			assert.NoError(t, dbErrPDU)
 			eduData, dbErrEDU := db.GetPendingEDUs(pc.Context(), destination, 200)
 			assert.NoError(t, dbErrEDU)
 			if len(pduData) == 0 && len(eduData) == 0 {
-				return poll.Success()
+				return pollSuccess()
 			}
-			return poll.Continue("waiting for all events to be removed from database. Currently present PDU: %d EDU: %d", len(pduData), len(eduData))
+			return pollContinue("waiting for all events to be removed from database. Currently present PDU: %d EDU: %d", len(pduData), len(eduData))
 		}
-		return poll.Continue("waiting for the right amount of send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for the right amount of send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 	// })
 }
 
@@ -772,18 +771,18 @@ func TestExternalFailureBackoffDoesntStartQueue(t *testing.T) {
 	assert.NoError(t, err, "failed to associate PDU with destinations")
 
 	pollEnd := time.Now().Add(3 * time.Second)
-	runningCheck := func(log poll.LogT) poll.Result {
+	runningCheck := func(log pollLogT) pollResult {
 		if dest.running.Load() || fc.txCount.Load() > 0 {
-			return poll.Error(fmt.Errorf("The queue was started"))
+			return pollError(fmt.Errorf("The queue was started"))
 		}
 		if time.Now().After(pollEnd) {
 			// Allow more than enough time for the queue to be started in the case
 			// of backoff triggering it to start.
-			return poll.Success()
+			return pollSuccess()
 		}
-		return poll.Continue("waiting to ensure queue doesn't start.")
+		return pollContinue("waiting to ensure queue doesn't start.")
 	}
-	poll.WaitOn(t, runningCheck, poll.WithTimeout(4*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, runningCheck, pollWithTimeout(4*time.Second))
 }
 
 func TestQueueInteractsWithRealDatabasePDUAndEDU(t *testing.T) {
@@ -817,7 +816,7 @@ func TestQueueInteractsWithRealDatabasePDUAndEDU(t *testing.T) {
 		err = db.AssociateEDUWithDestinations(pc.Context(), destinations, nid, edu.Type, nil)
 		assert.NoError(t, err, "failed to associate EDU with destinations")
 
-		checkBlacklisted := func(log poll.LogT) poll.Result {
+		checkBlacklisted := func(log pollLogT) pollResult {
 			if fc.txCount.Load() == failuresUntilBlacklist {
 				pduData, dbErrPDU := db.GetPendingPDUs(pc.Context(), destination, 200)
 				assert.NoError(t, dbErrPDU)
@@ -826,32 +825,32 @@ func TestQueueInteractsWithRealDatabasePDUAndEDU(t *testing.T) {
 				if len(pduData) == 1 && len(eduData) == 1 {
 					if val, _ := db.IsServerBlacklisted(destination); val {
 						if !dest.running.Load() {
-							return poll.Success()
+							return pollSuccess()
 						}
-						return poll.Continue("waiting for queue to stop completely")
+						return pollContinue("waiting for queue to stop completely")
 					}
-					return poll.Continue("waiting for server to be blacklisted")
+					return pollContinue("waiting for server to be blacklisted")
 				}
-				return poll.Continue("waiting for events to be added to database. Currently present PDU: %d EDU: %d", len(pduData), len(eduData))
+				return pollContinue("waiting for events to be added to database. Currently present PDU: %d EDU: %d", len(pduData), len(eduData))
 			}
-			return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+			return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 		}
-		poll.WaitOn(t, checkBlacklisted, poll.WithTimeout(10*time.Second), poll.WithDelay(100*time.Millisecond))
+		pollWaitOn(t, checkBlacklisted, pollWithTimeout(10*time.Second))
 
 		fc.shouldTxSucceed = true
 		wasBlacklisted := dest.statistics.MarkServerAlive()
 		queues.RetryServer(destination, wasBlacklisted)
-		checkRetry := func(log poll.LogT) poll.Result {
+		checkRetry := func(log pollLogT) pollResult {
 			pduData, dbErrPDU := db.GetPendingPDUs(pc.Context(), destination, 200)
 			assert.NoError(t, dbErrPDU)
 			eduData, dbErrEDU := db.GetPendingEDUs(pc.Context(), destination, 200)
 			assert.NoError(t, dbErrEDU)
 			if len(pduData) == 0 && len(eduData) == 0 {
-				return poll.Success()
+				return pollSuccess()
 			}
-			return poll.Continue("waiting for events to be removed from database. Currently present PDU: %d EDU: %d", len(pduData), len(eduData))
+			return pollContinue("waiting for events to be removed from database. Currently present PDU: %d EDU: %d", len(pduData), len(eduData))
 		}
-		poll.WaitOn(t, checkRetry, poll.WithTimeout(10*time.Second), poll.WithDelay(100*time.Millisecond))
+		pollWaitOn(t, checkRetry, pollWithTimeout(10*time.Second))
 	})
 }
 
@@ -871,21 +870,21 @@ func TestSendPDUMultipleFailuresAssumedOffline(t *testing.T) {
 	err := queues.SendEvent(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() == failuresUntilAssumedOffline {
 			data, dbErr := db.GetPendingPDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 1 {
 				if val, _ := db.IsServerAssumedOffline(context.Background(), destination); val {
-					return poll.Success()
+					return pollSuccess()
 				}
-				return poll.Continue("waiting for server to be assumed offline")
+				return pollContinue("waiting for server to be assumed offline")
 			}
-			return poll.Continue("waiting for event to be added to database. Currently present PDU: %d", len(data))
+			return pollContinue("waiting for event to be added to database. Currently present PDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 }
 
 func TestSendEDUMultipleFailuresAssumedOffline(t *testing.T) {
@@ -904,21 +903,21 @@ func TestSendEDUMultipleFailuresAssumedOffline(t *testing.T) {
 	err := queues.SendEDU(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() == failuresUntilAssumedOffline {
 			data, dbErr := db.GetPendingEDUs(pc.Context(), destination, 100)
 			assert.NoError(t, dbErr)
 			if len(data) == 1 {
 				if val, _ := db.IsServerAssumedOffline(context.Background(), destination); val {
-					return poll.Success()
+					return pollSuccess()
 				}
-				return poll.Continue("waiting for server to be assumed offline")
+				return pollContinue("waiting for server to be assumed offline")
 			}
-			return poll.Continue("waiting for event to be added to database. Currently present EDU: %d", len(data))
+			return pollContinue("waiting for event to be added to database. Currently present EDU: %d", len(data))
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 }
 
 func TestSendPDUOnRelaySuccessRemovedFromDB(t *testing.T) {
@@ -940,21 +939,21 @@ func TestSendPDUOnRelaySuccessRemovedFromDB(t *testing.T) {
 	err := queues.SendEvent(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() >= 1 {
 			if fc.txRelayCount.Load() == 1 {
 				data, dbErr := db.GetPendingPDUs(pc.Context(), destination, 100)
 				assert.NoError(t, dbErr)
 				if len(data) == 0 {
-					return poll.Success()
+					return pollSuccess()
 				}
-				return poll.Continue("waiting for event to be removed from database. Currently present PDU: %d", len(data))
+				return pollContinue("waiting for event to be removed from database. Currently present PDU: %d", len(data))
 			}
-			return poll.Continue("waiting for more relay send attempts before checking database. Currently %d", fc.txRelayCount.Load())
+			return pollContinue("waiting for more relay send attempts before checking database. Currently %d", fc.txRelayCount.Load())
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 
 	assumedOffline, _ := db.IsServerAssumedOffline(context.Background(), destination)
 	assert.Equal(t, true, assumedOffline)
@@ -979,21 +978,21 @@ func TestSendEDUOnRelaySuccessRemovedFromDB(t *testing.T) {
 	err := queues.SendEDU(ev, "localhost", []spec.ServerName{destination})
 	assert.NoError(t, err)
 
-	check := func(log poll.LogT) poll.Result {
+	check := func(log pollLogT) pollResult {
 		if fc.txCount.Load() >= 1 {
 			if fc.txRelayCount.Load() == 1 {
 				data, dbErr := db.GetPendingEDUs(pc.Context(), destination, 100)
 				assert.NoError(t, dbErr)
 				if len(data) == 0 {
-					return poll.Success()
+					return pollSuccess()
 				}
-				return poll.Continue("waiting for event to be removed from database. Currently present EDU: %d", len(data))
+				return pollContinue("waiting for event to be removed from database. Currently present EDU: %d", len(data))
 			}
-			return poll.Continue("waiting for more relay send attempts before checking database. Currently %d", fc.txRelayCount.Load())
+			return pollContinue("waiting for more relay send attempts before checking database. Currently %d", fc.txRelayCount.Load())
 		}
-		return poll.Continue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
+		return pollContinue("waiting for more send attempts before checking database. Currently %d", fc.txCount.Load())
 	}
-	poll.WaitOn(t, check, poll.WithTimeout(5*time.Second), poll.WithDelay(100*time.Millisecond))
+	pollWaitOn(t, check, pollWithTimeout(5*time.Second))
 
 	assumedOffline, _ := db.IsServerAssumedOffline(context.Background(), destination)
 	assert.Equal(t, true, assumedOffline)
@@ -1147,4 +1146,52 @@ func TestSendEDUTooLargeIsDropped(t *testing.T) {
 	data, err := db.GetPendingEDUs(pc.Context(), destination, 100)
 	assert.NoError(t, err)
 	assert.Empty(t, data)
+}
+
+type (
+	pollLogT   = testing.TB
+	pollResult struct {
+		done bool
+		err  error
+		msg  string
+	}
+	pollConfig struct {
+		timeout time.Duration
+		delay   time.Duration
+	}
+	pollOption func(*pollConfig)
+)
+
+func pollSuccess() pollResult { return pollResult{done: true} }
+
+func pollError(err error) pollResult { return pollResult{err: err} }
+
+func pollContinue(format string, args ...any) pollResult {
+	return pollResult{msg: fmt.Sprintf(format, args...)}
+}
+
+func pollWithTimeout(d time.Duration) pollOption {
+	return func(c *pollConfig) { c.timeout = d }
+}
+
+func pollWaitOn(t testing.TB, check func(pollLogT) pollResult, opts ...pollOption) {
+	t.Helper()
+	cfg := pollConfig{timeout: 10 * time.Second, delay: 100 * time.Millisecond}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	deadline := time.Now().Add(cfg.timeout)
+	for {
+		res := check(t)
+		if res.err != nil {
+			t.Fatalf("polling failed: %v", res.err)
+		}
+		if res.done {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timeout hit after %s: %s", cfg.timeout, res.msg)
+		}
+		time.Sleep(cfg.delay)
+	}
 }
