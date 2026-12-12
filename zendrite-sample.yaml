@@ -595,6 +595,8 @@ mscs:
   #   client_id: "0000000000000000000ZENDRITE"
   #   client_secret: "secret"
   #   client_auth_method: "client_secret_basic"  # or "client_secret_post"
+  #   allow_tokens_without_api_scope: false  # accept tokens without the
+  #     urn:matrix:client:api:* scope, for providers that issue no Matrix scopes
   #   admin_token: ""  # shared secret MAS authenticates with; set it to the
   #     same value as matrix.secret in the MAS config. Must be set for the
   #     /_synapse/mas provisioning endpoints to be registered. MAS must be

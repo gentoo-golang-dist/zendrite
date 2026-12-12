@@ -98,6 +98,7 @@ You only need the endpoint overrides below if your provider publishes no discove
 | `client_id` | Yes | OAuth 2.0 client ID registered with the provider. |
 | `client_secret` | Yes | OAuth 2.0 client secret for introspection. |
 | `client_auth_method` | No | `client_secret_basic` (default) or `client_secret_post`. Must match the client's registration at the provider. |
+| `allow_tokens_without_api_scope` | No | Accept tokens without the `urn:matrix:client:api:*` scope. Defaults to `false`. Only enable it for a provider that issues no Matrix scopes. See [How accounts are provisioned](#how-accounts-are-provisioned). |
 | `admin_token` | No | Static bearer token that grants admin access without introspection. Required for the MAS admin API and for confirmed cross-signing resets. |
 | `account_management_url` | No | Where users manage their account. Advertised in `/.well-known/matrix/client` and as `account_management_uri` in the auth metadata. |
 | `account_management_actions` | No | Actions the account management URL supports, for example `["org.matrix.profile", "org.matrix.devices_list"]`. |
@@ -199,6 +200,10 @@ Without `admin_token`, Zendrite derives a localpart in this order:
 Zendrite converts the result to lowercase and sanitises it to a valid Matrix localpart.
 If an account already uses that localpart, Zendrite does **not** link the identity to it.
 It falls back to a localpart derived from the `sub` claim, and refuses the login if that one is taken too.
+
+Zendrite only accepts tokens with the `urn:matrix:client:api:*` scope (or its unstable name `urn:matrix:org.matrix.msc2967.client:api:*`), which grants access to the client-server API.
+MAS and the legacy SSO flow request it.
+If your provider issues no Matrix scopes, set `allow_tokens_without_api_scope: true`.
 
 Device IDs come from the token's `urn:matrix:client:device:<id>` scope.
 Tokens without a device scope share a fallback device called `OIDC`.
@@ -332,7 +337,12 @@ Check the logs for an error about rejected client credentials.
 **Logs show introspection falling back to userinfo.**
 The provider rejected Zendrite's client credentials.
 Check `client_id` and `client_secret`, and that `client_auth_method` matches the client's registration.
-Authentication still works in this state, but device IDs and admin scope are lost, so don't leave it running like this.
+UserInfo returns no scope, so Zendrite refuses every token unless `allow_tokens_without_api_scope` is set.
+With that option, authentication still works, but device IDs and admin scope are lost, so don't leave it running like this.
+
+**Every request fails with `M_UNKNOWN_TOKEN` and the logs show a token without the `urn:matrix:client:api:*` scope.**
+The provider issued a token without the scope that grants access to the client-server API.
+Configure the provider to issue it, or set `allow_tokens_without_api_scope: true` if it can't.
 
 **SSO login fails with `M_INVALID_PARAM` mentioning `sso_redirect_allowlist`.**
 The client's `redirectUrl` isn't on the allowlist or on the homeserver's own origin.

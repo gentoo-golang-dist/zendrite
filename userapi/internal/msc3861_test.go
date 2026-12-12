@@ -492,6 +492,22 @@ func (h *loggerHook) entries() []string {
 	return messages
 }
 
+func TestHasClientAPIScope(t *testing.T) {
+	for scope, want := range map[string]bool{
+		"":                               false,
+		"openid":                         false,
+		"openid urn:matrix:client:api:*": true,
+		"urn:matrix:org.matrix.msc2967.client:api:* openid": true,
+		"urn:matrix:client:api:read:*":                      false,
+		"urn:matrix:client:api:*x":                          false,
+		"urn:matrix:client:device:ABC":                      false,
+	} {
+		if got := hasClientAPIScope(scope); got != want {
+			t.Errorf("hasClientAPIScope(%q) = %v, want %v", scope, got, want)
+		}
+	}
+}
+
 func TestExtractDeviceIDFromScope(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -885,13 +901,52 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 			}
 		})
 
+		t.Run("TokenWithoutAPIScope", func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
+					"active":   true,
+					"sub":      "opaque-uuid-noscope",
+					"scope":    "openid urn:matrix:client:device:NOSCOPEDEV",
+					"username": "noscope",
+				})
+			}))
+			defer srv.Close()
+
+			userAPI, closeDB := makeTestUserAPI(t, dbType, srv)
+			defer closeDB()
+
+			req := &api.QueryAccessTokenRequest{AccessToken: "no-api-scope-token-" + t.Name()}
+			res := &api.QueryAccessTokenResponse{}
+			if err := userAPI.queryAccessTokenMSC3861(context.Background(), req, res); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if res.Device != nil {
+				t.Fatalf("expected no device for a token without the API scope, got %+v", res.Device)
+			}
+			if _, err := userAPI.DB.GetAccountByLocalpart(context.Background(), "noscope", userAPI.Config.Matrix.ServerName); err == nil {
+				t.Error("expected no account to be provisioned for a token without the API scope")
+			}
+
+			// With allow_tokens_without_api_scope, the same token is accepted.
+			userAPI.Config.MSCs.MSC3861.AllowTokensWithoutAPIScope = true
+			req = &api.QueryAccessTokenRequest{AccessToken: "no-api-scope-allowed-token-" + t.Name()}
+			res = &api.QueryAccessTokenResponse{}
+			if err := userAPI.queryAccessTokenMSC3861(context.Background(), req, res); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if res.Device == nil || res.Device.UserID != "@noscope:test" {
+				t.Fatalf("expected a device for @noscope:test with allow_tokens_without_api_scope, got %+v", res.Device)
+			}
+		})
+
 		t.Run("ActiveToken", func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":   true,
 					"sub":      "opaque-uuid-alice",
-					"scope":    "openid",
+					"scope":    "openid urn:matrix:client:api:*",
 					"username": "alice",
 				})
 			}))
@@ -922,7 +977,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":         true,
 					"sub":            "01HULID000000000000000000",
-					"scope":          "openid",
+					"scope":          "openid urn:matrix:client:api:*",
 					"username":       "uliduser",
 					"email":          "alice@test",
 					"email_verified": true,
@@ -954,7 +1009,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active": true,
 					"sub":    "opaque-uuid-unverified",
-					"scope":  "openid",
+					"scope":  "openid urn:matrix:client:api:*",
 					// Self-asserted address on our own domain, with no
 					// email_verified claim to back it up.
 					"email": "serveradmin@test",
@@ -986,7 +1041,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":   true,
 					"sub":      "opaque-uuid-expired",
-					"scope":    "openid",
+					"scope":    "openid urn:matrix:client:api:*",
 					"username": "expireduser",
 					"exp":      time.Now().Add(-time.Hour).Unix(),
 				})
@@ -1012,7 +1067,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":   true,
 					"sub":      "opaque-uuid-adminuser",
-					"scope":    "openid urn:synapse:admin:*",
+					"scope":    "openid urn:matrix:client:api:* urn:synapse:admin:*",
 					"username": "adminuser",
 				})
 			}))
@@ -1040,7 +1095,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":   true,
 					"sub":      "opaque-uuid-newuser",
-					"scope":    "openid",
+					"scope":    "openid urn:matrix:client:api:*",
 					"username": "newuser",
 				})
 			}))
@@ -1078,7 +1133,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":   true,
 					"sub":      "opaque-uuid-devicetest",
-					"scope":    "openid urn:matrix:org.matrix.msc2967.client:device:MYDEVICE",
+					"scope":    "openid urn:matrix:org.matrix.msc2967.client:api:* urn:matrix:org.matrix.msc2967.client:device:MYDEVICE",
 					"username": "devicetest",
 				})
 			}))
@@ -1107,7 +1162,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":   true,
 					"sub":      sub,
-					"scope":    "openid",
+					"scope":    "openid urn:matrix:client:api:*",
 					"username": "persistuser",
 				})
 			}))
@@ -1143,7 +1198,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":   true,
 					"sub":      "",
-					"scope":    "openid",
+					"scope":    "openid urn:matrix:client:api:*",
 					"username": "nosubuser",
 				})
 			}))
@@ -1168,7 +1223,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active": true,
 					"sub":    "opaque-uuid-nousername",
-					"scope":  "openid",
+					"scope":  "openid urn:matrix:client:api:*",
 					// No "username" field
 				})
 			}))
@@ -1201,7 +1256,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":   true,
 					"sub":      sub,
-					"scope":    "openid",
+					"scope":    "openid urn:matrix:client:api:*",
 					"username": username,
 				})
 			}))
@@ -1331,7 +1386,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":   true,
 					"sub":      "opaque-uuid-deact",
-					"scope":    "openid",
+					"scope":    "openid urn:matrix:client:api:*",
 					"username": "deactuser",
 				})
 			}))
@@ -1370,7 +1425,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":   true,
 					"sub":      "opaque-uuid-suspended",
-					"scope":    "openid",
+					"scope":    "openid urn:matrix:client:api:*",
 					"username": "suspendeduser",
 				})
 			}))
@@ -1408,7 +1463,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":   true,
 					"sub":      "opaque-uuid-session",
-					"scope":    "openid urn:matrix:org.matrix.msc2967.client:device:MYDEV",
+					"scope":    "openid urn:matrix:client:api:* urn:matrix:org.matrix.msc2967.client:device:MYDEV",
 					"username": "sessionuser",
 				})
 			}))
@@ -1467,7 +1522,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck,errchkjson
 					"active":   true,
 					"sub":      "opaque-uuid-rotation",
-					"scope":    "openid urn:matrix:org.matrix.msc2967.client:device:ROTDEV",
+					"scope":    "openid urn:matrix:client:api:* urn:matrix:org.matrix.msc2967.client:device:ROTDEV",
 					"username": "rotationuser",
 				})
 			}))
@@ -1533,7 +1588,7 @@ func TestQueryAccessTokenMSC3861(t *testing.T) {
 			// has to move to the scoped one.
 			var withDeviceScope bool
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				scope := "openid"
+				scope := "openid urn:matrix:client:api:*"
 				if withDeviceScope {
 					scope += " urn:matrix:org.matrix.msc2967.client:device:MOVEDDEV"
 				}

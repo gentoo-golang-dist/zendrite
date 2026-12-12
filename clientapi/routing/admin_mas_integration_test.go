@@ -75,7 +75,7 @@ func setupMASIntegrationRig(t *testing.T, dbType test.DBType) (httputil.Routers,
 // introspectionForDevice builds the introspection response MAS would produce
 // for an access token belonging to localpart with the given device scope.
 func introspectionForDevice(localpart, deviceID string) map[string]any {
-	scope := fmt.Sprintf("openid urn:matrix:client:device:%s", deviceID)
+	scope := fmt.Sprintf("openid urn:matrix:client:api:* urn:matrix:client:device:%s", deviceID)
 	return map[string]any{
 		"active":   true,
 		"sub":      "opaque-sub-" + localpart,

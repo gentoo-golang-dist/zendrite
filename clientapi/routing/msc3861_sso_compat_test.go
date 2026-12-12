@@ -1013,6 +1013,7 @@ func TestMSC3861SSOCompat_CallbackClientSecretPost(t *testing.T) {
 			"active":   true,
 			"sub":      "bob",
 			"username": "bob",
+			"scope":    "openid urn:matrix:client:api:*",
 		}); err != nil {
 			t.Errorf("failed to encode response: %v", err)
 		}
@@ -1069,6 +1070,7 @@ func TestMSC3861SSOCompat_CallbackReusesExistingUser(t *testing.T) {
 				"active":   true,
 				"sub":      "existing-user-sub",
 				"username": "existinguser",
+				"scope":    "openid urn:matrix:client:api:*",
 			}); err != nil {
 				t.Errorf("failed to encode response: %v", err)
 			}

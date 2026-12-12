@@ -120,6 +120,12 @@ type MSC3861Config struct {
 	// Supported values: "client_secret_basic" (default), "client_secret_post".
 	ClientAuthMethod string `yaml:"client_auth_method"`
 
+	// AllowTokensWithoutAPIScope accepts introspected tokens that lack the
+	// urn:matrix:client:api:* scope (MSC2967). Only enable it for providers
+	// that issue no Matrix scopes; it also lets the userinfo fallback, which
+	// returns no scope, authenticate users.
+	AllowTokensWithoutAPIScope bool `yaml:"allow_tokens_without_api_scope"`
+
 	// AdminToken is a static bearer token that grants admin-level access,
 	// bypassing OIDC introspection. Useful for internal service-to-service calls.
 	AdminToken string `yaml:"admin_token"`

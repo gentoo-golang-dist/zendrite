@@ -104,6 +104,10 @@ const (
 	stableDeviceScopePrefix          = "urn:matrix:client:device:"
 	deviceScopePrefix                = "urn:matrix:device:"
 	legacyDeviceScopePrefix          = "urn:matrix:org.matrix.msc2967.client:device:"
+	// The scope that grants access to the whole client-server API (MSC2967),
+	// and its unstable name.
+	clientAPIScope         = "urn:matrix:client:api:*"
+	unstableClientAPIScope = "urn:matrix:org.matrix.msc2967.client:api:*"
 	// DeviceID used when the token scope carries no device ID.
 	defaultOIDCDeviceID = api.MSC3861FallbackDeviceID
 	// The RFC 7591 client authentication methods we support for introspection.
@@ -130,6 +134,17 @@ func StartIntrospectionCacheCleanup(ctx context.Context) {
 func hashToken(token string) string {
 	h := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(h[:])
+}
+
+// hasClientAPIScope reports whether the OAuth scope string grants access to the
+// client-server API.
+func hasClientAPIScope(scope string) bool {
+	for _, part := range strings.Fields(scope) {
+		if part == clientAPIScope || part == unstableClientAPIScope {
+			return true
+		}
+	}
+	return false
 }
 
 // extractDeviceIDFromScope parses the OAuth scope string for a device ID
@@ -548,7 +563,8 @@ func doIntrospectToken(ctx context.Context, msc3861 *config.MSC3861Config, token
 			fields["client_auth_method"] = authMethod
 			logrus.WithFields(fields).Error(
 				"MSC3861: the OIDC provider rejected the configured client credentials; " +
-					"falling back to userinfo, so scope-derived device IDs and admin scope will be lost",
+					"falling back to userinfo, which returns no scope, so tokens are refused " +
+					"unless allow_tokens_without_api_scope is set",
 			)
 			return userinfoToken(ctx, msc3861, token, httpClient)
 		}
@@ -731,6 +747,14 @@ func (a *UserInternalAPI) queryAccessTokenMSC3861(ctx context.Context, req *api.
 
 	// 5. Inactive token -> return nil device (M_UNKNOWN_TOKEN).
 	if !introspection.Active {
+		return nil
+	}
+
+	// 5a. Only the urn:matrix:client:api:* scope grants access to the
+	// client-server API (MSC2967), so a token issued for another purpose is
+	// refused (M_UNKNOWN_TOKEN). The userinfo fallback returns no scope.
+	if !msc3861.AllowTokensWithoutAPIScope && !hasClientAPIScope(introspection.Scope) {
+		logrus.WithField("scope", introspection.Scope).Warn("MSC3861: refusing token without the urn:matrix:client:api:* scope")
 		return nil
 	}
 
