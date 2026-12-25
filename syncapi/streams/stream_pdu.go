@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"codefloe.com/pat-s/gomatrixserverlib"
@@ -539,7 +541,7 @@ func (p *PDUStreamProvider) getRecentEvents(ctx context.Context, stateDeltas []t
 	// The timeline of a newly joined room is limited anyway.
 	for roomID, recent := range dbEvents {
 		var err error
-		if dbEvents[roomID], err = afterGap(ctx, snapshot, roomID, recent); err != nil {
+		if dbEvents[roomID], err = afterGap(ctx, snapshot, p.rsAPI, roomID, recent); err != nil {
 			return nil, err
 		}
 	}
@@ -578,9 +580,9 @@ func (p *PDUStreamProvider) getRecentEvents(ctx context.Context, stateDeltas []t
 // room, as when /get_missing_events could not reach back to the events the
 // server already had. The events before the gap are not followed by those
 // after it, so the client pages back for them instead. The events must be in
-// stream order.
+// stream order. A prev event that was rejected is not missing.
 func afterGap(
-	ctx context.Context, snapshot storage.DatabaseTransaction, roomID string, recent types.RecentEvents,
+	ctx context.Context, snapshot storage.DatabaseTransaction, rsAPI roomserverAPI.SyncRoomserverAPI, roomID string, recent types.RecentEvents,
 ) (types.RecentEvents, error) {
 	if len(recent.Events) == 0 {
 		return recent, nil
@@ -590,13 +592,70 @@ func afterGap(
 		return recent, fmt.Errorf("snapshot.BackwardExtremitiesForRoom: %w", err)
 	}
 	for i := len(recent.Events) - 1; i >= 0 && len(extremities) > 0; i-- {
-		if _, ok := extremities[recent.Events[i].EventID()]; ok {
-			recent.Events = recent.Events[i:]
-			recent.Limited = true
-			break
+		missing, ok := extremities[recent.Events[i].EventID()]
+		if !ok {
+			continue
 		}
+		rejected, err := onlyRejectedMissing(ctx, snapshot, rsAPI, roomID, missing)
+		if err != nil {
+			return recent, fmt.Errorf("onlyRejectedMissing: %w", err)
+		}
+		if rejected {
+			continue
+		}
+		recent.Events = recent.Events[i:]
+		recent.Limited = true
+		break
 	}
 	return recent, nil
+}
+
+// maxRejectedChain bounds how many rejected events in a row are followed back
+// to an event the sync API has.
+const maxRejectedChain = 10
+
+// onlyRejectedMissing reports whether the sync API lacks the given events only
+// because they were rejected, and has the events before them. The room has no
+// gap there then, as the client is never sent rejected events.
+func onlyRejectedMissing(
+	ctx context.Context, snapshot storage.DatabaseTransaction, rsAPI roomserverAPI.SyncRoomserverAPI, roomID string, missing []string,
+) (bool, error) {
+	for range maxRejectedChain {
+		var stored, accepted roomserverAPI.QueryEventsByIDResponse
+		req := roomserverAPI.QueryEventsByIDRequest{RoomID: roomID, EventIDs: missing}
+		if err := rsAPI.QueryEventsByID(ctx, &req, &stored); err != nil {
+			return false, fmt.Errorf("rsAPI.QueryEventsByID: %w", err)
+		}
+		if len(stored.Events) < len(missing) {
+			return false, nil
+		}
+		req.ExcludeRejected = true
+		if err := rsAPI.QueryEventsByID(ctx, &req, &accepted); err != nil {
+			return false, fmt.Errorf("rsAPI.QueryEventsByID: %w", err)
+		}
+		if len(accepted.Events) > 0 {
+			return false, nil
+		}
+
+		before := make(map[string]struct{})
+		for _, ev := range stored.Events {
+			for _, eventID := range ev.PrevEventIDs() {
+				before[eventID] = struct{}{}
+			}
+		}
+		known, err := snapshot.Events(ctx, slices.Collect(maps.Keys(before)))
+		if err != nil {
+			return false, fmt.Errorf("snapshot.Events: %w", err)
+		}
+		for _, ev := range known {
+			delete(before, ev.EventID())
+		}
+		if len(before) == 0 {
+			return true, nil
+		}
+		missing = slices.Collect(maps.Keys(before))
+	}
+	return false, nil
 }
 
 // Limit the recent events to X when going backwards.
