@@ -703,7 +703,7 @@ func (r *Queryer) QueryMissingEvents(
 ) error {
 	var front []string
 	eventsToFilter := make(map[string]bool, len(request.LatestEvents))
-	visited := make(map[string]bool, request.Limit) // request.Limit acts as a hint to size.
+	visited := make(map[string]bool)
 	for _, id := range request.EarliestEvents {
 		visited[id] = true
 	}

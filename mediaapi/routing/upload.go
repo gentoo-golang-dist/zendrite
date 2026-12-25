@@ -203,7 +203,7 @@ func (r *uploadRequest) doUpload(
 
 	return r.storeFileAndMetadata(
 		ctx, tmpDir, fileStore, db, cfg.ThumbnailSizes,
-		activeThumbnailGeneration, cfg.MaxThumbnailGenerators, false,
+		activeThumbnailGeneration, cfg.MaxThumbnailGenerators, cfg.ImagePixelLimit(), false,
 	)
 }
 
@@ -301,6 +301,7 @@ func (r *uploadRequest) storeFileAndMetadata(
 	thumbnailSizes []config.ThumbnailSize,
 	activeThumbnailGeneration *types.ActiveThumbnailGeneration,
 	maxThumbnailGenerators int,
+	maxImagePixels int64,
 	pending bool,
 ) *util.JSONResponse {
 	duplicate, err := fileStore.Store(ctx, tmpDir, r.MediaMetadata.Base64Hash, r.MediaMetadata.FileSizeBytes)
@@ -368,7 +369,7 @@ func (r *uploadRequest) storeFileAndMetadata(
 
 		busy, err := thumbnailer.GenerateThumbnails(
 			process.Lifetime(ctx), r.MediaMetadata.Base64Hash, thumbnailSizes, r.MediaMetadata,
-			activeThumbnailGeneration, maxThumbnailGenerators, fileStore, db, r.Logger,
+			activeThumbnailGeneration, maxThumbnailGenerators, maxImagePixels, fileStore, db, r.Logger,
 		)
 		if err != nil {
 			r.Logger.WithError(err).Warn("Error generating thumbnails")

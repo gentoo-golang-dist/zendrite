@@ -354,6 +354,10 @@ var ErrorInvalidRoomInfo = fmt.Errorf("room info is invalid")
 // ErrRoomNotFound is returned when a room NID has no room.
 var ErrRoomNotFound = errors.New("room does not exist")
 
+// ErrRoomVersionMismatch is returned when a caller names another version for
+// a room than the one stored for it.
+var ErrRoomVersionMismatch = errors.New("room version does not match the known version of the room")
+
 // Struct to represent a device or a server name.
 //
 // May be used to designate a caller for functions that can be called

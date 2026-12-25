@@ -18,6 +18,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +69,18 @@ type downloadRequest struct {
 	pendingTimeout time.Duration
 	pendingUploads *PendingUploads
 }
+
+const (
+	// The largest width and height of a thumbnail request. Larger values are
+	// reduced to it, as a thumbnail is never larger than the image anyway.
+	maxThumbnailDimension = 16384
+	// The number of thumbnail sizes stored per file when they are generated
+	// on demand. The configured sizes are always generated.
+	maxDynamicThumbnails = 32
+	// The largest metadata accepted along with the media of another server.
+	// The specification defines no fields for it yet.
+	maxMediaMetaBytes = 64 * 1024
+)
 
 // Taken from: https://github.com/matrix-org/synapse/blob/c3627d0f99ed5a23479305dc2bd0e71ca25ce2b1/synapse/media/_base.py#L53C1-L84
 // A list of all content types that are "safe" to be rendered inline in a browser.
@@ -198,6 +211,13 @@ func Download(
 			dReq.jsonErrorResponse(w, httputil.LimitExceededResponse("Too many thumbnails are being generated", time.Second))
 			return
 		}
+		if errors.Is(err, thumbnailer.ErrTooManyPixels) {
+			dReq.jsonErrorResponse(w, util.JSONResponse{
+				Code: http.StatusRequestEntityTooLarge,
+				JSON: spec.TooLarge("The image is too large to generate a thumbnail"),
+			})
+			return
+		}
 		// If the file is not found, don't send the details to the client, be more generic.
 		if errors.Is(err, filestore.ErrNotFound) {
 			dReq.Logger.WithError(err).Error("failed to open file")
@@ -273,6 +293,8 @@ func (r *downloadRequest) Validate() *util.JSONResponse {
 				JSON: spec.InvalidParam("width and height must be greater than 0"),
 			}
 		}
+		r.ThumbnailSize.Width = min(r.ThumbnailSize.Width, maxThumbnailDimension)
+		r.ThumbnailSize.Height = min(r.ThumbnailSize.Height, maxThumbnailDimension)
 		// Default method to scale if not set
 		if r.ThumbnailSize.ResizeMethod == "" {
 			r.ThumbnailSize.ResizeMethod = types.Scale
@@ -334,7 +356,7 @@ func (r *downloadRequest) doDownload(
 	}
 	metadata, err := r.respondFromStore(
 		ctx, w, fileStore, activeThumbnailGeneration,
-		cfg.MaxThumbnailGenerators, db,
+		cfg.MaxThumbnailGenerators, cfg.ImagePixelLimit(), db,
 		cfg.DynamicThumbnails, cfg.ThumbnailSizes,
 	)
 	// If the file is missing but we have DB metadata for a remote origin,
@@ -354,7 +376,7 @@ func (r *downloadRequest) doDownload(
 		}
 		return r.respondFromStore(
 			ctx, w, fileStore, activeThumbnailGeneration,
-			cfg.MaxThumbnailGenerators, db,
+			cfg.MaxThumbnailGenerators, cfg.ImagePixelLimit(), db,
 			cfg.DynamicThumbnails, cfg.ThumbnailSizes,
 		)
 	}
@@ -368,6 +390,7 @@ func (r *downloadRequest) respondFromStore(
 	fileStore filestore.FileStore,
 	activeThumbnailGeneration *types.ActiveThumbnailGeneration,
 	maxThumbnailGenerators int,
+	maxImagePixels int64,
 	db storage.Database,
 	dynamicThumbnails bool,
 	thumbnailSizes []config.ThumbnailSize,
@@ -401,7 +424,7 @@ func (r *downloadRequest) respondFromStore(
 		}
 		if !servesOriginal {
 			thumbFile, thumbMetadata, resErr = r.getThumbnailFile(
-				ctx, r.MediaMetadata.Base64Hash, activeThumbnailGeneration, maxThumbnailGenerators,
+				ctx, r.MediaMetadata.Base64Hash, activeThumbnailGeneration, maxThumbnailGenerators, maxImagePixels,
 				db, dynamicThumbnails, thumbnailSizes, fileStore,
 			)
 			if resErr != nil {
@@ -412,7 +435,7 @@ func (r *downloadRequest) respondFromStore(
 			// An animated original must not answer a thumbnail request that
 			// did not ask for animation, so serve a still rendition (MSC2705).
 			thumbFile, thumbMetadata, resErr = r.getStaticThumbnailFile(
-				ctx, activeThumbnailGeneration, maxThumbnailGenerators, db, fileStore,
+				ctx, activeThumbnailGeneration, maxThumbnailGenerators, maxImagePixels, db, fileStore,
 			)
 			if resErr != nil {
 				return nil, resErr
@@ -582,18 +605,37 @@ func (r *downloadRequest) getThumbnailFile(
 	mediaHash types.Base64Hash,
 	activeThumbnailGeneration *types.ActiveThumbnailGeneration,
 	maxThumbnailGenerators int,
+	maxImagePixels int64,
 	db storage.Database,
 	dynamicThumbnails bool,
 	thumbnailSizes []config.ThumbnailSize,
 	fileStore filestore.FileStore,
 ) (io.ReadCloser, *types.ThumbnailMetadata, error) {
-	var thumbnail *types.ThumbnailMetadata
-	var err error
+	thumbnails, err := db.GetThumbnails(
+		ctx, r.MediaMetadata.MediaID, r.MediaMetadata.Origin,
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("db.GetThumbnails: %w", err)
+	}
 
+	var thumbnail *types.ThumbnailMetadata
 	if dynamicThumbnails {
+		for _, stored := range thumbnails {
+			if stored.ThumbnailSize == r.ThumbnailSize {
+				thumbnail = stored
+				break
+			}
+		}
+		// Every size requested is stored, so stop generating more of them
+		// for a file that has many.
+		if len(thumbnails) >= maxDynamicThumbnails {
+			dynamicThumbnails = slices.Contains(thumbnailSizes, config.ThumbnailSize(r.ThumbnailSize))
+		}
+	}
+	if thumbnail == nil && dynamicThumbnails {
 		thumbnail, err = r.generateThumbnail(
 			ctx, mediaHash, r.ThumbnailSize, activeThumbnailGeneration,
-			maxThumbnailGenerators, db, fileStore,
+			maxThumbnailGenerators, maxImagePixels, db, fileStore,
 		)
 		if err != nil {
 			return nil, nil, err
@@ -602,14 +644,6 @@ func (r *downloadRequest) getThumbnailFile(
 	// If dynamicThumbnails is true but there are too many thumbnails being actively generated, we can fall back
 	// to trying to use a pre-generated thumbnail
 	if thumbnail == nil {
-		var thumbnails []*types.ThumbnailMetadata
-		thumbnails, err = db.GetThumbnails(
-			ctx, r.MediaMetadata.MediaID, r.MediaMetadata.Origin,
-		)
-		if err != nil {
-			return nil, nil, fmt.Errorf("db.GetThumbnails: %w", err)
-		}
-
 		// If we get a thumbnailSize, a pre-generated thumbnail would be best but it is not yet generated.
 		// If we get a thumbnail, we're done.
 		var thumbnailSize *types.ThumbnailSize
@@ -624,7 +658,7 @@ func (r *downloadRequest) getThumbnailFile(
 			}).Debug("Pre-generating thumbnail for immediate response.")
 			thumbnail, err = r.generateThumbnail(
 				ctx, mediaHash, *thumbnailSize, activeThumbnailGeneration,
-				maxThumbnailGenerators, db, fileStore,
+				maxThumbnailGenerators, maxImagePixels, db, fileStore,
 			)
 			if err != nil {
 				return nil, nil, err
@@ -649,7 +683,7 @@ func (r *downloadRequest) getThumbnailFile(
 			r.Logger.WithError(err).Warn("Thumbnail file missing in store, attempting to regenerate")
 			regenerated, genErr := r.generateThumbnail(
 				ctx, mediaHash, thumbnail.ThumbnailSize, activeThumbnailGeneration,
-				maxThumbnailGenerators, db, fileStore,
+				maxThumbnailGenerators, maxImagePixels, db, fileStore,
 			)
 			if genErr != nil {
 				return nil, nil, fmt.Errorf("failed to regenerate thumbnail: %w", genErr)
@@ -712,6 +746,7 @@ func (r *downloadRequest) getStaticThumbnailFile(
 	ctx context.Context,
 	activeThumbnailGeneration *types.ActiveThumbnailGeneration,
 	maxThumbnailGenerators int,
+	maxImagePixels int64,
 	db storage.Database,
 	fileStore filestore.FileStore,
 ) (io.ReadCloser, *types.ThumbnailMetadata, error) {
@@ -724,7 +759,7 @@ func (r *downloadRequest) getStaticThumbnailFile(
 	}
 	size, busy, err := thumbnailer.GenerateStaticThumbnail(
 		ctx, r.MediaMetadata.Base64Hash, r.MediaMetadata,
-		activeThumbnailGeneration, maxThumbnailGenerators, fileStore, db, r.Logger,
+		activeThumbnailGeneration, maxThumbnailGenerators, maxImagePixels, fileStore, db, r.Logger,
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("thumbnailer.GenerateStaticThumbnail: %w", err)
@@ -756,6 +791,7 @@ func (r *downloadRequest) generateThumbnail(
 	thumbnailSize types.ThumbnailSize,
 	activeThumbnailGeneration *types.ActiveThumbnailGeneration,
 	maxThumbnailGenerators int,
+	maxImagePixels int64,
 	db storage.Database,
 	fileStore filestore.FileStore,
 ) (*types.ThumbnailMetadata, error) {
@@ -766,8 +802,12 @@ func (r *downloadRequest) generateThumbnail(
 	})
 	busy, err := thumbnailer.GenerateThumbnail(
 		ctx, mediaHash, thumbnailSize, r.MediaMetadata,
-		activeThumbnailGeneration, maxThumbnailGenerators, fileStore, db, r.Logger,
+		activeThumbnailGeneration, maxThumbnailGenerators, maxImagePixels, fileStore, db, r.Logger,
 	)
+	if errors.Is(err, thumbnailer.ErrTooManyPixels) {
+		// Fall back to another thumbnail or the original file.
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("thumbnailer.GenerateThumbnail: %w", err)
 	}
@@ -832,7 +872,7 @@ func (r *downloadRequest) getRemoteFile(
 				ctx, client,
 				cfg.MaxFileSizeBytes, db, fileStore,
 				cfg.ThumbnailSizes, activeThumbnailGeneration,
-				cfg.MaxThumbnailGenerators,
+				cfg.MaxThumbnailGenerators, cfg.ImagePixelLimit(),
 			)
 			if err != nil {
 				r.Logger.WithError(err).Errorf("r.fetchRemoteFileAndStoreMetadata: failed to fetch remote file")
@@ -903,6 +943,7 @@ func (r *downloadRequest) fetchRemoteFileAndStoreMetadata(
 	thumbnailSizes []config.ThumbnailSize,
 	activeThumbnailGeneration *types.ActiveThumbnailGeneration,
 	maxThumbnailGenerators int,
+	maxImagePixels int64,
 ) error {
 	duplicate, err := r.fetchRemoteFile(
 		ctx, client, fileStore, maxFileSizeBytes,
@@ -936,7 +977,7 @@ func (r *downloadRequest) fetchRemoteFileAndStoreMetadata(
 	process.Go(process.Lifetime(ctx), func() {
 		busy, err := thumbnailer.GenerateThumbnails(
 			process.Lifetime(ctx), r.MediaMetadata.Base64Hash, thumbnailSizes, r.MediaMetadata,
-			activeThumbnailGeneration, maxThumbnailGenerators, fileStore, db, r.Logger,
+			activeThumbnailGeneration, maxThumbnailGenerators, maxImagePixels, fileStore, db, r.Logger,
 		)
 		if err != nil {
 			r.Logger.WithError(err).Warn("Error generating thumbnails")
@@ -1160,7 +1201,7 @@ func parseMultipartResponse(ctx context.Context, r *downloadRequest, resp *http.
 	}
 	// Try to parse media meta information
 	meta := mediaMeta{}
-	if err = json.NewDecoder(p).Decode(&meta); err != nil {
+	if err = json.NewDecoder(io.LimitReader(p, maxMediaMetaBytes)).Decode(&meta); err != nil {
 		return nil, err
 	}
 	defer p.Close()

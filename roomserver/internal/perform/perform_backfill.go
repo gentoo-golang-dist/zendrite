@@ -58,9 +58,7 @@ func (r *Backfiller) PerformBackfill(
 	var err error
 	var front []string
 
-	// The limit defines the maximum number of events to retrieve, so it also
-	// defines the highest number of elements in the map below.
-	visited := make(map[string]bool, request.Limit)
+	visited := make(map[string]bool)
 
 	// this will include these events which is what we want
 	front = request.PrevEventIDs()

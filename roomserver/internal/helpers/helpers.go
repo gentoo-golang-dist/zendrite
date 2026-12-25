@@ -425,6 +425,12 @@ func slowGetHistoryVisibilityState(
 	return LoadStateEvents(ctx, db, info, filteredEntries)
 }
 
+// maxPreallocatedEvents bounds the memory that ScanEventTree reserves before
+// it knows how many events there are.
+const maxPreallocatedEvents = 100
+
+// ScanEventTree returns up to limit events, walking back from front. A limit
+// of zero or less returns no events.
 // TODO: Remove this when we have tests to assert correctness of this function
 func ScanEventTree(
 	ctx context.Context, db storage.Database, info *types.RoomInfo, front []string, visited map[string]bool, limit int,
@@ -446,7 +452,7 @@ func ScanEventTree(
 		initialIgnoreList[k] = v
 	}
 
-	resultNIDs = make([]types.EventNID, 0, limit)
+	resultNIDs = make([]types.EventNID, 0, max(0, min(limit, maxPreallocatedEvents)))
 
 	var checkedServerInRoom bool
 	var isServerInRoom bool
@@ -484,7 +490,7 @@ BFSLoop:
 
 		for _, ev := range events {
 			// Break out of the loop if the provided limit is reached.
-			if len(resultNIDs) == limit {
+			if len(resultNIDs) >= limit {
 				break BFSLoop
 			}
 

@@ -18,6 +18,15 @@ import (
 	"codefloe.com/pat-s/zendrite/setup/config"
 )
 
+const (
+	// The limit of a /get_missing_events request
+	// that does not name one, as given by the specification.
+	defaultMissingEventsLimit = 10
+	// The highest number of events that one
+	// /get_missing_events or /backfill request returns.
+	maxEventsLimit = 100
+)
+
 type getMissingEventRequest struct {
 	EarliestEvents []string `json:"earliest_events"`
 	LatestEvents   []string `json:"latest_events"`
@@ -34,13 +43,15 @@ func GetMissingEvents(
 	roomID string,
 	retentionCfg *config.Retention,
 ) util.JSONResponse {
-	var gme getMissingEventRequest
+	gme := getMissingEventRequest{Limit: defaultMissingEventsLimit}
 	if err := json.Unmarshal(request.Content(), &gme); err != nil {
 		return util.JSONResponse{
 			Code: http.StatusBadRequest,
 			JSON: spec.NotJSON("The request body could not be decoded into valid JSON. " + err.Error()),
 		}
 	}
+
+	gme.Limit = max(0, min(gme.Limit, maxEventsLimit))
 
 	// If we don't think we belong to this room then don't waste the effort
 	// responding to expensive requests for it.

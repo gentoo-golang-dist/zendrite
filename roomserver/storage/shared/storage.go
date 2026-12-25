@@ -842,25 +842,25 @@ func (d *Database) IsEventRejected(ctx context.Context, roomNID types.RoomNID, e
 	return d.EventsTable.SelectEventRejected(ctx, nil, roomNID, eventID)
 }
 
+// AssignRoomNID returns the numeric ID of a room, allocating one if this
+// server does not know the room yet. It fails with ErrRoomVersionMismatch if
+// the room is known with another version.
 func (d *Database) AssignRoomNID(ctx context.Context, roomID spec.RoomID, roomVersion gomatrixserverlib.RoomVersion) (roomNID types.RoomNID, err error) {
 	// This should already be checked, let's check it anyway.
 	_, err = gomatrixserverlib.GetRoomVersion(roomVersion)
 	if err != nil {
 		return 0, err
 	}
+	var storedVersion gomatrixserverlib.RoomVersion
 	err = d.Writer.Do(d.DB, nil, func(txn *sql.Tx) error {
-		roomNID, err = d.assignRoomNID(ctx, txn, roomID.String(), roomVersion)
-		if err != nil {
-			return err
-		}
-		return nil
+		roomNID, storedVersion, err = d.assignRoomNID(ctx, txn, roomID.String(), roomVersion)
+		return err
 	})
 	if err != nil {
 		return 0, err
 	}
-	// The transaction is committed, so the NID can be cached.
-	d.Cache.StoreRoomServerRoomID(roomNID, roomID.String())
-	d.Cache.StoreRoomVersion(roomID.String(), roomVersion)
+	// The transaction is committed, so the room can be cached.
+	d.cacheRoom(roomNID, roomID.String(), storedVersion)
 	return roomNID, nil
 }
 
@@ -910,31 +910,31 @@ func (d *Database) GetOrCreateRoomInfo(ctx context.Context, event gomatrixserver
 	cachedRoomVersion, versionOK := d.Cache.GetRoomVersion(event.RoomID().String())
 	// if we found both, the roomNID and version in our cache, no need to query the database
 	if nidOK && versionOK {
+		if err = checkRoomVersion(event.RoomID().String(), roomVersion, cachedRoomVersion); err != nil {
+			return nil, err
+		}
 		return &types.RoomInfo{
 			RoomNID:     roomNID,
 			RoomVersion: cachedRoomVersion,
 		}, nil
 	}
 
+	var storedVersion gomatrixserverlib.RoomVersion
 	err = d.Writer.Do(d.DB, nil, func(txn *sql.Tx) error {
-		roomNID, err = d.assignRoomNID(ctx, txn, event.RoomID().String(), roomVersion)
-		if err != nil {
-			return err
-		}
-		return nil
+		roomNID, storedVersion, err = d.assignRoomNID(ctx, txn, event.RoomID().String(), roomVersion)
+		return err
 	})
-	if err == nil {
-		d.Cache.StoreRoomServerRoomID(roomNID, event.RoomID().String())
+	if err != nil {
+		return nil, err
 	}
-	if roomVersion != "" {
-		d.Cache.StoreRoomVersion(event.RoomID().String(), roomVersion)
-	} else if versionOK {
-		roomVersion = cachedRoomVersion
+	d.cacheRoom(roomNID, event.RoomID().String(), storedVersion)
+	if storedVersion != "" {
+		roomVersion = storedVersion
 	}
 	return &types.RoomInfo{
 		RoomVersion: roomVersion,
 		RoomNID:     roomNID,
-	}, err
+	}, nil
 }
 
 func (d *Database) GetRoomVersion(ctx context.Context, roomID string) (gomatrixserverlib.RoomVersion, error) {
@@ -1100,43 +1100,69 @@ func (d *Database) MissingAuthPrevEvents(
 	return
 }
 
-// assignRoomNID returns the NID of a room, and inserts one if the room has
-// none yet. A NID it inserts exists only once the transaction is committed,
+// checkRoomVersion fails if a caller names another version for a room than the
+// stored one. Either is empty if it is not known: only a create event carries
+// the room version.
+func checkRoomVersion(roomID string, roomVersion, storedVersion gomatrixserverlib.RoomVersion) error {
+	if roomVersion != "" && storedVersion != "" && roomVersion != storedVersion {
+		return fmt.Errorf("room %s has version %q, not %q: %w", roomID, storedVersion, roomVersion, types.ErrRoomVersionMismatch)
+	}
+	return nil
+}
+
+// cacheRoom caches the NID of a room and the version stored for it. The cache
+// of room versions is immutable, so it must only ever see the stored version.
+func (d *Database) cacheRoom(roomNID types.RoomNID, roomID string, storedVersion gomatrixserverlib.RoomVersion) {
+	d.Cache.StoreRoomServerRoomID(roomNID, roomID)
+	if storedVersion != "" {
+		d.Cache.StoreRoomVersion(roomID, storedVersion)
+	}
+}
+
+// assignRoomNID returns the NID of a room and the version stored for it, and
+// inserts the room if there is none yet. For a room that exists, it fails with
+// ErrRoomVersionMismatch if roomVersion is another version. A NID it inserts exists only once the transaction is committed,
 // so it does not cache it: a NID cached from a transaction that is rolled
 // back stores the room's events under a room that does not exist. Callers
 // that commit the transaction themselves cache it after the commit.
 func (d *Database) assignRoomNID(
 	ctx context.Context, txn *sql.Tx, roomID string, roomVersion gomatrixserverlib.RoomVersion,
-) (types.RoomNID, error) {
-	roomNID, ok := d.Cache.GetRoomServerRoomNID(roomID)
-	if ok {
-		return roomNID, nil
-	}
-	inserted := false
-	// Check if we already have a numeric ID in the database.
-	roomNID, err := d.RoomsTable.SelectRoomNID(ctx, txn, roomID)
-	if errors.Is(err, sql.ErrNoRows) {
-		// We don't have a numeric ID so insert one into the database.
-		roomNID, err = d.RoomsTable.InsertRoomNID(ctx, txn, roomID, roomVersion)
-		inserted = err == nil
+) (types.RoomNID, gomatrixserverlib.RoomVersion, error) {
+	roomNID, nidOK := d.Cache.GetRoomServerRoomNID(roomID)
+	storedVersion, versionOK := d.Cache.GetRoomVersion(roomID)
+	if !nidOK {
+		// Check if we already have a numeric ID in the database.
+		var err error
+		roomNID, err = d.RoomsTable.SelectRoomNID(ctx, txn, roomID)
 		if errors.Is(err, sql.ErrNoRows) {
-			// We raced with another insert so run the select again.
-			roomNID, err = d.RoomsTable.SelectRoomNID(ctx, txn, roomID)
+			// We don't have a numeric ID so insert one into the database.
+			roomNID, err = d.RoomsTable.InsertRoomNID(ctx, txn, roomID, roomVersion)
+			if err == nil {
+				return roomNID, roomVersion, nil
+			}
+			if errors.Is(err, sql.ErrNoRows) {
+				// We raced with another insert so run the select again.
+				roomNID, err = d.RoomsTable.SelectRoomNID(ctx, txn, roomID)
+			}
+		}
+		if err != nil {
+			return 0, "", err
 		}
 	}
-	if err != nil {
-		return 0, err
-	}
-	if !inserted {
-		d.Cache.StoreRoomServerRoomID(roomNID, roomID)
-		// Only a create event carries the room version. Storing the empty
-		// version of any other event over the cached one panics, as the
-		// cache is immutable, whenever the room NID was not cached.
-		if roomVersion != "" {
-			d.Cache.StoreRoomVersion(roomID, roomVersion)
+	if !versionOK {
+		info, err := d.RoomsTable.SelectRoomInfo(ctx, txn, roomID)
+		if err != nil {
+			return 0, "", err
+		}
+		if info != nil {
+			storedVersion = info.RoomVersion
 		}
 	}
-	return roomNID, nil
+	if err := checkRoomVersion(roomID, roomVersion, storedVersion); err != nil {
+		return 0, "", err
+	}
+	d.cacheRoom(roomNID, roomID, storedVersion)
+	return roomNID, storedVersion, nil
 }
 
 func (d *Database) assignEventTypeNID(

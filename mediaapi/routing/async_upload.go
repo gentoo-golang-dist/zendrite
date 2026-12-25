@@ -259,7 +259,7 @@ func (r *uploadRequest) doUploadToPending(
 
 	return r.storeFileAndMetadata(
 		ctx, tmpDir, fileStore, db, cfg.ThumbnailSizes,
-		activeThumbnailGeneration, cfg.MaxThumbnailGenerators, true,
+		activeThumbnailGeneration, cfg.MaxThumbnailGenerators, cfg.ImagePixelLimit(), true,
 	)
 }
 

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"time"
 
 	"codefloe.com/pat-s/gomatrixserverlib/spec"
@@ -34,6 +35,20 @@ var (
 	// room's queue for longer than this.
 	inputRetryBudget = 2 * time.Minute
 )
+
+// errInputPanicked is returned for an input whose processing panicked. It is
+// not retried.
+var errInputPanicked = errors.New("processing the event panicked")
+
+// recoverInputPanic turns a panic into an error when deferred. An event comes
+// from other servers, and is delivered again until it is acknowledged, so
+// letting it take the process down would do so again after every restart.
+func recoverInputPanic(logger *logrus.Entry, err *error) {
+	if r := recover(); r != nil {
+		logger.WithField("stack", string(debug.Stack())).Errorf("Roomserver panicked while processing an event: %v", r)
+		*err = fmt.Errorf("%w: %v", errInputPanicked, r)
+	}
+}
 
 // processInput processes an input from the room's queue, retrying it while it
 // fails because this server's own database, broker or HA ownership is
@@ -60,7 +75,13 @@ func (w *worker) processInput(msg *nats.Msg, input *api.InputRoomEvent) error {
 	ctx := w.r.ProcessContext.Context()
 	owner := jetstream.OwnershipOf(w.r.JetStream)
 	virtualHost := spec.ServerName(msg.Header.Get("virtual_host"))
-	run := func() error {
+	logger := logrus.WithFields(logrus.Fields{
+		"room_id":  w.roomID,
+		"event_id": input.Event.EventID(),
+		"type":     input.Event.Type(),
+	})
+	run := func() (err error) {
+		defer recoverInputPanic(logger, &err)
 		stopProgress := jetstream.KeepAliveDelivery(ctx, owner, []*nats.Msg{msg})
 		defer stopProgress()
 		// A step of the room's partial-state resync must not interleave
@@ -72,11 +93,6 @@ func (w *worker) processInput(msg *nats.Msg, input *api.InputRoomEvent) error {
 	if msg.Header.Get("sync") != "" {
 		return run()
 	}
-	logger := logrus.WithFields(logrus.Fields{
-		"room_id":  w.roomID,
-		"event_id": input.Event.EventID(),
-		"type":     input.Event.Type(),
-	})
 	return retryWhileUnavailable(ctx, owner, logger, func(retry int) error {
 		if retry > 0 {
 			// Processing may have changed the input, e.g. to carry the state

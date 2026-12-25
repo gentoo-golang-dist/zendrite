@@ -36,6 +36,11 @@ type MediaAPI struct {
 	// The maximum number of simultaneous thumbnail generators. default: 10
 	MaxThumbnailGenerators int `yaml:"max_thumbnail_generators"`
 
+	// The maximum number of pixels (width times height) of an image that
+	// thumbnails are generated for. Decoding takes memory for every pixel,
+	// however small the file is. Default: 32000000.
+	MaxImagePixels int64 `yaml:"max_image_pixels,omitempty"`
+
 	// A list of thumbnail sizes to be pre-generated for downloaded remote / uploaded content
 	ThumbnailSizes []ThumbnailSize `yaml:"thumbnail_sizes"`
 
@@ -197,9 +202,21 @@ type S3Storage struct {
 // DefaultMaxFileSizeBytes defines the default file size allowed in transfers.
 var DefaultMaxFileSizeBytes = FileSizeBytes(10485760) //nolint:mnd
 
+// DefaultMaxImagePixels is the default for max_image_pixels, as in Synapse.
+const DefaultMaxImagePixels int64 = 32_000_000
+
+// ImagePixelLimit returns the number of pixels up to which images are decoded.
+func (c *MediaAPI) ImagePixelLimit() int64 {
+	if c.MaxImagePixels <= 0 {
+		return DefaultMaxImagePixels
+	}
+	return c.MaxImagePixels
+}
+
 func (c *MediaAPI) Defaults(opts DefaultOpts) {
 	c.MaxFileSizeBytes = DefaultMaxFileSizeBytes
 	c.MaxThumbnailGenerators = 10
+	c.MaxImagePixels = DefaultMaxImagePixels
 	c.AsyncUploads = AsyncUploads{
 		UnusedExpiry:      DefaultAsyncUploadUnusedExpiry,
 		MaxPendingPerUser: DefaultAsyncUploadMaxPendingPerUser,
@@ -244,6 +261,7 @@ func (c *MediaAPI) StorageType() string {
 func (c *MediaAPI) Verify(configErrs *ConfigErrors) {
 	checkPositive(configErrs, "media_api.max_file_size_bytes", int64(c.MaxFileSizeBytes))
 	checkPositive(configErrs, "media_api.max_thumbnail_generators", int64(c.MaxThumbnailGenerators))
+	checkPositive(configErrs, "media_api.max_image_pixels", c.MaxImagePixels)
 	checkPositive(configErrs, "media_api.async_uploads.unused_expiry", int64(c.AsyncUploads.UnusedExpiry))
 	checkPositive(configErrs, "media_api.async_uploads.max_pending_per_user", int64(c.AsyncUploads.MaxPendingPerUser))
 	checkPositive(configErrs, "media_api.async_uploads.max_download_wait", int64(c.AsyncUploads.MaxDownloadWait))

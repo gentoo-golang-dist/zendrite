@@ -10,6 +10,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"image/draw"
@@ -19,6 +20,7 @@ import (
 	// Imported for png codec.
 	"image/png"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,6 +45,7 @@ func GenerateThumbnails(
 	mediaMetadata *types.MediaMetadata,
 	activeThumbnailGeneration *types.ActiveThumbnailGeneration,
 	maxThumbnailGenerators int,
+	maxImagePixels int64,
 	fileStore filestore.FileStore,
 	db storage.Database,
 	logger *log.Entry,
@@ -54,7 +57,7 @@ func GenerateThumbnails(
 	}
 	defer cleanup()
 
-	img, err := readFile(localPath)
+	img, err := readFile(localPath, maxImagePixels)
 	if err != nil {
 		logger.WithError(err).WithField("mediaHash", mediaHash).Error("Failed to read src file")
 		return false, err
@@ -84,6 +87,7 @@ func GenerateThumbnail(
 	mediaMetadata *types.MediaMetadata,
 	activeThumbnailGeneration *types.ActiveThumbnailGeneration,
 	maxThumbnailGenerators int,
+	maxImagePixels int64,
 	fileStore filestore.FileStore,
 	db storage.Database,
 	logger *log.Entry,
@@ -95,7 +99,7 @@ func GenerateThumbnail(
 	}
 	defer cleanup()
 
-	img, err := readFile(localPath)
+	img, err := readFile(localPath, maxImagePixels)
 	if err != nil {
 		logger.WithError(err).WithFields(log.Fields{
 			"mediaHash": mediaHash,
@@ -128,6 +132,7 @@ func GenerateStaticThumbnail(
 	mediaMetadata *types.MediaMetadata,
 	activeThumbnailGeneration *types.ActiveThumbnailGeneration,
 	maxThumbnailGenerators int,
+	maxImagePixels int64,
 	fileStore filestore.FileStore,
 	db storage.Database,
 	logger *log.Entry,
@@ -137,7 +142,7 @@ func GenerateStaticThumbnail(
 		return size, false, err
 	}
 	defer cleanup()
-	img, err := readFile(localPath)
+	img, err := readFile(localPath, maxImagePixels)
 	if err != nil {
 		return size, false, err
 	}
@@ -149,7 +154,11 @@ func GenerateStaticThumbnail(
 	return size, busy, err
 }
 
-func readFile(src string) (image.Image, error) {
+// ErrTooManyPixels is returned for images with more pixels than allowed.
+var ErrTooManyPixels = errors.New("image has too many pixels")
+
+// readFile decodes an image of at most maxPixels pixels.
+func readFile(src string, maxPixels int64) (image.Image, error) {
 	file, err := os.Open(src)
 	if err != nil {
 		return nil, err
@@ -178,16 +187,43 @@ func readFile(src string) (image.Image, error) {
 			if int64(binary.LittleEndian.Uint32(header[4:8]))+8 > info.Size() {
 				return nil, io.ErrUnexpectedEOF
 			}
-			return animatedwebp.Decode(reader)
+			return decodeLimited(file, maxPixels, animatedwebp.DecodeConfig, func(r io.Reader) (image.Image, error) {
+				return animatedwebp.Decode(r)
+			})
 		}
-		return webp.Decode(reader)
+		return decodeLimited(file, maxPixels, webp.DecodeConfig, webp.Decode)
 	}
-	img, _, err := image.Decode(reader)
+	return decodeLimited(file, maxPixels, func(r io.Reader) (image.Config, error) {
+		config, _, configErr := image.DecodeConfig(r)
+		return config, configErr
+	}, func(r io.Reader) (image.Image, error) {
+		img, _, decodeErr := image.Decode(r)
+		return img, decodeErr
+	})
+}
+
+// decodeLimited decodes an image if its header names at most maxPixels
+// pixels. Decoders allocate memory for all pixels before they read any, so a
+// small file can otherwise take any amount of memory.
+func decodeLimited(
+	file io.ReadSeeker, maxPixels int64,
+	decodeConfig func(io.Reader) (image.Config, error), decode func(io.Reader) (image.Image, error),
+) (image.Image, error) {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	config, err := decodeConfig(bufio.NewReader(file))
 	if err != nil {
 		return nil, err
 	}
-
-	return img, nil
+	// Divide, as the product of the two may overflow.
+	if config.Width > 0 && int64(config.Height) > maxPixels/int64(config.Width) {
+		return nil, fmt.Errorf("%w: %dx%d, at most %d are allowed", ErrTooManyPixels, config.Width, config.Height, maxPixels)
+	}
+	if _, err = file.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return decode(bufio.NewReader(file))
 }
 
 func writeFile(img image.Image, dst string, contentType types.ContentType) (err error) {
@@ -342,38 +378,12 @@ func createThumbnail(
 // adjustSize scales an image to fit within the provided width and height
 // If the source aspect ratio is different to the target dimensions, one edge will be smaller than requested
 // If crop is set to true, the image will be scaled to fill the width and height with any excess being cropped off.
+// The result is never larger than the source: a crop larger than it is made smaller, at the requested aspect ratio.
 func adjustSize(dst types.Path, img image.Image, w, h int, crop bool, contentType types.ContentType, logger *log.Entry) (int, int, error) {
-	var out image.Image
-	var err error
-	if crop {
-		inAR := float64(img.Bounds().Dx()) / float64(img.Bounds().Dy())
-		outAR := float64(w) / float64(h)
+	region, w, h := thumbnailGeometry(img.Bounds(), w, h, crop)
+	out := scaleImage(img, region, w, h)
 
-		var scaleW, scaleH int
-		if inAR > outAR {
-			// input has shorter AR than requested output so use requested height and calculate width to match input AR
-			scaleW = int(float64(h) * inAR)
-			scaleH = h
-		} else {
-			// input has taller AR than requested output so use requested width and calculate height to match input AR
-			scaleW = w
-			scaleH = int(float64(w) / inAR)
-		}
-
-		scaled := scaleImage(img, scaleW, scaleH)
-
-		xoff := (scaled.Bounds().Dx() - w) / 2 //nolint:mnd
-		yoff := (scaled.Bounds().Dy() - h) / 2 //nolint:mnd
-
-		tr := image.Rect(0, 0, w, h)
-		target := image.NewRGBA(tr)
-		draw.Draw(target, tr, scaled, image.Pt(xoff, yoff), draw.Src)
-		out = target
-	} else {
-		out = thumbnailImage(img, w, h)
-	}
-
-	if err = writeFile(out, string(dst), contentType); err != nil {
+	if err := writeFile(out, string(dst), contentType); err != nil {
 		logger.WithError(err).Error("Failed to encode and write image")
 		return -1, -1, err
 	}
@@ -381,30 +391,45 @@ func adjustSize(dst types.Path, img image.Image, w, h int, crop bool, contentTyp
 	return out.Bounds().Max.X, out.Bounds().Max.Y, nil
 }
 
-// scaleImage scales an image to the exact dimensions specified.
-func scaleImage(img image.Image, w, h int) image.Image {
-	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, img.Bounds(), xdraw.Over, nil)
-	return dst
+// thumbnailGeometry returns the region of the source that a thumbnail shows,
+// and the size of the thumbnail, which is never larger than that region.
+func thumbnailGeometry(src image.Rectangle, w, h int, crop bool) (region image.Rectangle, outW, outH int) {
+	srcW, srcH := float64(src.Dx()), float64(src.Dy())
+	scaleW, scaleH := srcW/float64(w), srcH/float64(h)
+	// clamp rounds a length, keeping it within one pixel and the source.
+	clamp := func(length float64, limit int) int {
+		return max(1, min(int(math.Round(length)), limit))
+	}
+	if !crop {
+		scale := max(1, scaleW, scaleH)
+		return src, clamp(srcW/scale, src.Dx()), clamp(srcH/scale, src.Dy())
+	}
+	// The largest centered region with the requested aspect ratio. Taking it
+	// from the source, rather than from a scaled copy, keeps the copy from
+	// growing with the difference between the aspect ratios.
+	scale := min(scaleW, scaleH)
+	regionW, regionH := clamp(float64(w)*scale, src.Dx()), clamp(float64(h)*scale, src.Dy())
+	offset := image.Pt((src.Dx()-regionW)/2, (src.Dy()-regionH)/2) //nolint:mnd // Center the region.
+	region = image.Rect(0, 0, regionW, regionH).Add(src.Min).Add(offset)
+	return region, min(w, regionW), min(h, regionH)
 }
 
-// thumbnailImage scales an image to fit within maxW x maxH while preserving aspect ratio.
-func thumbnailImage(img image.Image, maxW, maxH int) image.Image {
-	srcW := img.Bounds().Dx()
-	srcH := img.Bounds().Dy()
+// maxKernelPixels bounds the intermediate image of the high quality scaler,
+// which takes 32 bytes for each of its pixels.
+const maxKernelPixels = 8 << 20
 
-	// Calculate scale factor to fit within maxW x maxH
-	scaleW := float64(maxW) / float64(srcW)
-	scaleH := float64(maxH) / float64(srcH)
-	scale := scaleW
-	if scaleH < scaleW {
-		scale = scaleH
+// scaleImage scales a region of an image to the exact dimensions specified.
+func scaleImage(img image.Image, region image.Rectangle, w, h int) image.Image {
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	switch {
+	case region.Dx() == w && region.Dy() == h:
+		draw.Draw(dst, dst.Bounds(), img, region.Min, draw.Src)
+	case w*region.Dy() > maxKernelPixels:
+		// Needs no intermediate image. The result is large, so the
+		// difference in quality is small.
+		xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, region, xdraw.Over, nil)
+	default:
+		xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, region, xdraw.Over, nil)
 	}
-
-	newW := int(float64(srcW) * scale)
-	newH := int(float64(srcH) * scale)
-
-	dst := image.NewRGBA(image.Rect(0, 0, newW, newH))
-	xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, img.Bounds(), xdraw.Over, nil)
 	return dst
 }
