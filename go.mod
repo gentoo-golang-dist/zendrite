@@ -1,7 +1,7 @@
 module codefloe.com/pat-s/zendrite
 
 require (
-	codefloe.com/pat-s/gomatrixserverlib v1.8.0
+	codefloe.com/pat-s/gomatrixserverlib v1.8.1
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/DeRuina/timberjack v1.4.11
 	github.com/altcha-org/altcha-lib-go/v2 v2.5.0
