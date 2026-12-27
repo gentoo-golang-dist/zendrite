@@ -11,6 +11,7 @@ import (
 	"database/sql"
 
 	"codefloe.com/pat-s/zendrite/internal/sqlutil"
+	"codefloe.com/pat-s/zendrite/roomserver/storage/sqlite3/deltas"
 	"codefloe.com/pat-s/zendrite/roomserver/storage/tables"
 )
 
@@ -42,17 +43,29 @@ const selectRedactionInfoByEventBeingRedactedSQL = "" +
 const markRedactionValidatedSQL = "" +
 	" UPDATE roomserver_redactions SET validated = $1 WHERE redaction_event_id = $2"
 
+// The published column is added by UpRedactionsPublished.
+const markRedactionPublishedSQL = "" +
+	" UPDATE roomserver_redactions SET published = 1 WHERE redaction_event_id = $1"
+
 type redactionStatements struct {
 	db                                          *sql.DB
 	insertRedactionStmt                         *sql.Stmt
 	selectRedactionInfoByRedactionEventIDStmt   *sql.Stmt
 	selectRedactionInfoByEventBeingRedactedStmt *sql.Stmt
 	markRedactionValidatedStmt                  *sql.Stmt
+	markRedactionPublishedStmt                  *sql.Stmt
 }
 
 func CreateRedactionsTable(db *sql.DB) error {
-	_, err := db.Exec(redactionsSchema)
-	return err
+	if _, err := db.Exec(redactionsSchema); err != nil {
+		return err
+	}
+	m := sqlutil.NewMigrator(db)
+	m.AddMigrations(sqlutil.Migration{
+		Version: "roomserver: track published redactions",
+		Up:      deltas.UpRedactionsPublished,
+	})
+	return m.Up(context.Background())
 }
 
 func PrepareRedactionsTable(db *sql.DB) (tables.Redactions, error) {
@@ -65,6 +78,7 @@ func PrepareRedactionsTable(db *sql.DB) (tables.Redactions, error) {
 		{&s.selectRedactionInfoByRedactionEventIDStmt, selectRedactionInfoByRedactionEventIDSQL},
 		{&s.selectRedactionInfoByEventBeingRedactedStmt, selectRedactionInfoByEventBeingRedactedSQL},
 		{&s.markRedactionValidatedStmt, markRedactionValidatedSQL},
+		{&s.markRedactionPublishedStmt, markRedactionPublishedSQL},
 	}.Prepare(db)
 }
 
@@ -111,5 +125,13 @@ func (s *redactionStatements) MarkRedactionValidated(
 ) error {
 	stmt := sqlutil.TxStmt(txn, s.markRedactionValidatedStmt)
 	_, err := stmt.ExecContext(ctx, validated, redactionEventID)
+	return err
+}
+
+func (s *redactionStatements) MarkRedactionPublished(
+	ctx context.Context, txn *sql.Tx, redactionEventID string,
+) error {
+	stmt := sqlutil.TxStmt(txn, s.markRedactionPublishedStmt)
+	_, err := stmt.ExecContext(ctx, redactionEventID)
 	return err
 }

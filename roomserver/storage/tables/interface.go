@@ -375,6 +375,9 @@ type Redactions interface {
 	// Mark this redaction event as having been validated. This means we have both sides of the redaction and have
 	// successfully redacted the event JSON.
 	MarkRedactionValidated(ctx context.Context, txn *sql.Tx, redactionEventID string, validated bool) error
+	// MarkRedactionPublished records that the output events of a redaction
+	// were published, so that MSC4194 counts the event it covers as redacted.
+	MarkRedactionPublished(ctx context.Context, txn *sql.Tx, redactionEventID string) error
 }
 
 type Purge interface {

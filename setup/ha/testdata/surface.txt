@@ -175,6 +175,7 @@ column roomserver_redacted_content | event_json | text | NO |
 column roomserver_redacted_content | event_nid | bigint | NO |
 column roomserver_redacted_content | redacted_ts | bigint | NO |
 column roomserver_redacted_content | room_nid | bigint | NO |
+column roomserver_redactions | published | boolean | NO | false
 column roomserver_redactions | redaction_event_id | text | NO |
 column roomserver_redactions | redacts_event_id | text | NO |
 column roomserver_redactions | validated | boolean | NO |
@@ -999,6 +1000,7 @@ constraint roomserver_redacted_content | roomserver_redacted_content_pkey | PRIM
 constraint roomserver_redacted_content | roomserver_redacted_content_redacted_ts_not_null | NOT NULL redacted_ts
 constraint roomserver_redacted_content | roomserver_redacted_content_room_nid_not_null | NOT NULL room_nid
 constraint roomserver_redactions | roomserver_redactions_pkey | PRIMARY KEY (redaction_event_id)
+constraint roomserver_redactions | roomserver_redactions_published_not_null | NOT NULL published
 constraint roomserver_redactions | roomserver_redactions_redaction_event_id_not_null | NOT NULL redaction_event_id
 constraint roomserver_redactions | roomserver_redactions_redacts_event_id_not_null | NOT NULL redacts_event_id
 constraint roomserver_redactions | roomserver_redactions_validated_not_null | NOT NULL validated
@@ -1462,6 +1464,7 @@ migration roomserver: recheck rejected redactions
 migration roomserver: repair state events stored under the wrong state key
 migration roomserver: state blocks refactor
 migration roomserver: take memberships from the room's state on other servers
+migration roomserver: track published redactions
 migration syncapi: add connection receipts table for sliding sync
 migration syncapi: add history visibility column (current_room_state)
 migration syncapi: add history visibility column (output_room_events)

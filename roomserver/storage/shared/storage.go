@@ -3075,6 +3075,13 @@ func (d *Database) UnvalidateRedaction(ctx context.Context, redactionEventID str
 	})
 }
 
+// MarkRedactionPublished implements storage.RoomDatabase.
+func (d *Database) MarkRedactionPublished(ctx context.Context, redactionEventID string) error {
+	return d.Writer.Do(d.DB, nil, func(txn *sql.Tx) error {
+		return d.RedactionsTable.MarkRedactionPublished(ctx, txn, redactionEventID)
+	})
+}
+
 // ExpireClientTransactions implements storage.RoomDatabase.
 func (d *Database) ExpireClientTransactions(ctx context.Context, before time.Time) (removed int64, err error) {
 	err = d.Writer.Do(d.DB, nil, func(txn *sql.Tx) error {

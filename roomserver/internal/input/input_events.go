@@ -888,6 +888,13 @@ func (r *Inputer) processRoomEvent(
 		if err != nil {
 			return unpublished(fmt.Errorf("r.WriteOutputEvents (redactions): %w", err))
 		}
+		// Until this is recorded MSC4194 offers the redacted event again, so
+		// a redaction lost to a crash before here is sent again, and failing
+		// to record it does not fail the event.
+		if perr := r.DB.MarkRedactionPublished(ctx, redactionEvent.EventID()); perr != nil {
+			logger.WithError(perr).WithField("redacted_event_id", redactedEventID).
+				Warn("Failed to mark a redaction as published")
+		}
 	}
 
 	// A kick or ban may ask for the target's events to be redacted (MSC4293).

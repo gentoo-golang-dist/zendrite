@@ -17,7 +17,11 @@ import (
 
 // selectSenderEventCandidatesSQL finds events of a room before an event NID,
 // newest first through roomserver_events_room_nid_idx, whose JSON contains a
-// sender's ID and that no validated redaction covers (MSC4194). The event
+// sender's ID and that are not yet redacted for clients (MSC4194): a
+// redaction of the event is validated and one is published. A redaction is
+// marked as published only after its output events are, so an event whose
+// redaction was lost to a crash is offered again. A later redaction of it is
+// published but not validated, since it republishes the first one. The event
 // table has no sender column, and the JSON is not parsed here: PostgreSQL's
 // JSON functions reject some strings that event JSON may contain. The caller
 // checks the sender of each candidate.
@@ -26,7 +30,8 @@ const selectSenderEventCandidatesSQL = "" +
 	" JOIN roomserver_event_json j ON j.event_nid = e.event_nid" +
 	" WHERE e.room_nid = $1 AND instr(j.event_json, $2) > 0 AND e.event_nid < $3" +
 	" AND e.is_rejected = 0 AND e.event_type_nid NOT IN ($4, $5)" +
-	" AND NOT EXISTS (SELECT 1 FROM roomserver_redactions r WHERE r.redacts_event_id = e.event_id AND r.validated = 1)" +
+	" AND NOT (EXISTS (SELECT 1 FROM roomserver_redactions r WHERE r.redacts_event_id = e.event_id AND r.validated = 1)" +
+	" AND EXISTS (SELECT 1 FROM roomserver_redactions r WHERE r.redacts_event_id = e.event_id AND r.published = 1))" +
 	" ORDER BY e.event_nid DESC LIMIT $6"
 
 type senderEventStatements struct {

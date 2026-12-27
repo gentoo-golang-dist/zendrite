@@ -42,7 +42,7 @@ func TestRedactionsTable(t *testing.T) {
 	ctx := context.Background()
 
 	test.WithAllDatabases(t, func(t *testing.T, dbType test.DBType) {
-		tab, close := mustCreateRedactionsTable(t, dbType)
+		tab, close := mustCreateRedactionsTable(t, dbType) //nolint:contextcheck
 		defer close()
 
 		// insert and verify some redactions

@@ -1148,6 +1148,14 @@ func (r *Inputer) announceAcceptedTimelineEvents(
 	if err = r.OutputProducer.ProduceRoomEvents(roomID, outputs); err != nil {
 		return fmt.Errorf("r.OutputProducer.ProduceRoomEvents: %w", err)
 	}
+	for _, o := range outputs {
+		if o.Type != api.OutputTypeRedactedEvent {
+			continue
+		}
+		if perr := r.DB.MarkRedactionPublished(ctx, o.RedactedEvent.RedactedBecause.EventID()); perr != nil {
+			logrus.WithError(perr).WithField("redacted_event_id", o.RedactedEvent.RedactedEventID).Warn("Failed to mark a redaction as published")
+		}
+	}
 	return nil
 }
 

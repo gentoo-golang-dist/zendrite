@@ -91,8 +91,10 @@ var release = Contract{Protocol: 1, Level: releaseLevel, UpgradeFrom: 1, Rollbac
 // compaction, which an older build ignores: it reads and copies block lists
 // as before, and every snapshot holding a compacted block holds its base,
 // and level 38 adds a partial index for the sliding sync bump stamp lookup,
-// which an older build ignores.
-const releaseLevel = 38
+// which an older build ignores, and level 39 records which redactions were
+// published (MSC4194), which an older build ignores: MSC4194 on a newer build
+// redacts once more an event whose redaction an older build validated.
+const releaseLevel = 39
 
 // contractOverride replaces the release contract in qualification builds,
 // which need a second build at another level to exercise rolling upgrades

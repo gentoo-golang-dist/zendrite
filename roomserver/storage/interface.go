@@ -281,6 +281,7 @@ type Database interface {
 	StoreClientTransaction(ctx context.Context, roomID, senderID string, sessionID int64, transactionID, eventID string) error
 	EventSentToOutput(ctx context.Context, eventNID types.EventNID) (bool, error)
 	UnvalidateRedaction(ctx context.Context, redactionEventID string) error
+	MarkRedactionPublished(ctx context.Context, redactionEventID string) error
 	ExpireClientTransactions(ctx context.Context, before time.Time) (int64, error)
 	StoreAnnotation(ctx context.Context, roomInfo *types.RoomInfo, event gomatrixserverlib.PDU) error
 	// AnnotationExists reports whether the sender has an unredacted annotation
@@ -446,6 +447,10 @@ type RoomDatabase interface {
 	// output events could not be published, so that MSC4194 offers the
 	// event it covers for redaction again.
 	UnvalidateRedaction(ctx context.Context, redactionEventID string) error
+	// MarkRedactionPublished records that the output events of a redaction
+	// were published, so that MSC4194 counts the event it covers as
+	// redacted. Until then MSC4194 offers it again.
+	MarkRedactionPublished(ctx context.Context, redactionEventID string) error
 	// ExpireClientTransactions forgets transactions recorded before the given time.
 	ExpireClientTransactions(ctx context.Context, before time.Time) (int64, error)
 	// ExpireRedactedContent forgets the content of events redacted longer
